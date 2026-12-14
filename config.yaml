@@ -1,0 +1,181 @@
+paths:
+  # Checked-in defaults.  Local machine paths belong in config.local.yaml
+  # (gitignored) or in environment variables VO_INPUT_DIR / VO_OUTPUT_DIR / VO_WORK_DIR.
+  input_dir: "input"
+  output_dir: "output"
+  work_dir: "work"
+  models_dir: "models"
+
+models:
+  face: "yolov8m-face-lindevs.pt"
+  face_img_size: 960
+  face_conf: 0.20
+  face_iou: 0.50
+  # Second pass over 2x2 overlapping tiles catches small/occluded faces
+  # (webcam overlays, galleries, faces looking down).
+  face_tiled: true
+  face_tile_conf: 0.08
+
+sampling:
+  # Analysis samples per second. Frames in between are reconstructed by interpolation.
+  face_fps: 3.0
+  ocr_fps: 1.0
+  # Run the slower tiled face pass on every Nth face sample (3 = once per
+  # second at face_fps=3).  Frames aligned with OCR always use the tiled pass.
+  tiled_every: 3
+  # Do not OCR more often than this while the frame is nearly unchanged.
+  ocr_min_interval_sec: 0.5
+
+faces:
+  # Expansion of the face detector box (YOLO/WIDER face box: forehead..chin, cheeks).
+  # Values are fractions of the detected box width/height.
+  expand_left: 0.55
+  expand_right: 0.55
+  expand_top: 0.65
+  expand_bottom: 0.75
+  # Minimum expansion in pixels, useful for tiny faces.
+  min_pad_px: 6
+  # Keep a track alive for this long after its last detection / before its first one.
+  hold_sec: 0.35
+  # Interpolate between detections only if the gap is at most this long.
+  max_gap_sec: 1.5
+  # Reject tiny false positives (pixels, based on original face box).
+  min_box_px: 14
+  fill_color_rgb: [43, 46, 54]
+  edge_soft_px: 2.0
+
+text:
+  enabled: true
+  min_conf: 0.45
+  # Padding around OCR boxes, as fraction of box height and at least min_pad_px.
+  pad_frac: 0.18
+  min_pad_px: 3
+  max_pad_px: 10
+  add_half_window: true
+  fill_color_rgb: [43, 46, 54]
+  # Words that are pure UI chrome and carry no personal information.
+  # They may stay visible; everything else outside code is masked in public mode.
+  allowlist:
+    - meeting
+    - view
+    - chat
+    - mute
+    - unmute
+    - stop
+    - video
+    - start
+    - participants
+    - share
+    - screen
+    - record
+    - reactions
+    - apps
+    - leave
+    - more
+    - audio
+    - react
+    - everyone
+    - поиск
+    - search
+    - участники
+    - чат
+    - экран
+    - камера
+    - микрофон
+    - выйти
+    - реакции
+    - запись
+    - приложения
+    - ещё
+    - еще
+    - говорить
+    - вкл
+    - выкл
+    - интервью
+    - java
+    - python
+    - javascript
+    - typescript
+    - kotlin
+    - scala
+    - ruby
+    - php
+    - go
+    - rust
+    - swift
+    - c++
+    - c#
+    - sql
+    - new messages
+    - type message here
+    - type message here...
+    - who can see your messages?
+    - stop video
+    - start video
+    - share screen
+    - stop sharing
+    - "to:"
+    - eng
+    - записи
+    - настройки
+    - свернуть
+    - развернуть
+    - закрыть
+    - микрофон
+    - наушники
+    - громкость
+  # Regexes for harmless standalone values (clock, date, counters).
+  skip_regexes:
+    - '^\d{1,2}:\d{2}(\s*[APap][Mm])?$'
+    - '^\d{1,2}[./]\d{1,2}[./]\d{2,4}$'
+    - '^\d{1,3}$'
+    - '^.$'
+    - '^[xX×+•·:;.,|^~_\-–—=()\[\]{}<>/%]+$'
+  # Strings matching these are sensitive even if they look code-like.
+  url_regex: '(?:https?://|www\.|[\w.-]+\.(?:ru|com|org|net|io|team|dev)/)\S*'
+
+encoding:
+  # nvenc (RTX 3060) or qsv (Intel Arc A310) or x264 (CPU fallback)
+  encoder: nvenc
+  # Overall quality target. CQ/CRF are chosen for crisp small text.
+  video_bitrate_ceiling_mbps: 8
+  # yt = two-pass loudness normalisation + AAC-LC 48 kHz stereo (YouTube delivery)
+  # copy = keep the original audio stream untouched (archive master)
+  audio: yt
+  audio_normalization:
+    target_lufs: -14.0
+    true_peak_db: -1.5
+    lra: 11.0
+    # Above this loudness range a gentle speech compressor is inserted before
+    # loudnorm so the dynamic normaliser does not pump.
+    lra_compress_above: 15.0
+    compressor:
+      threshold_db: -18.0
+      ratio: 2.0
+      attack_ms: 20.0
+      release_ms: 250.0
+      makeup_db: 0.0
+    codec: aac
+    sample_rate: 48000
+    channels: 2
+    bitrate: 384k
+  nvenc:
+    preset: p6
+    cq: 19
+    multipass: qres
+  # QSV: gq17 + look_ahead=1 is the recommended setting for parallel renders.
+  # Benchmark (work/bench/report.md): gq19 spends too few bits; gq17 restores
+  # ~1-3.6 dB tight-text PSNR for +13-18% size. Keep look_ahead=1.
+  qsv:
+    preset: slow
+    global_quality: 17
+    look_ahead: 1
+  x264:
+    preset: medium
+    crf: 17
+
+render:
+  # Progress and review sheets every N seconds of output.
+  review_interval_sec: 30
+  preview_fps: 0.2
+  keep_faststart: true

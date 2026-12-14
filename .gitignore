@@ -1,0 +1,13 @@
+.venv/
+models/
+work/
+output/
+input/
+config.local.yaml
+__pycache__/
+*.pyc
+.pytest_cache/
+*.log
+*.part
+*.audiotmp.mp4
+

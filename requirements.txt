@@ -1,0 +1,15 @@
+# Python 3.12. Install CUDA PyTorch first:
+#   pip install torch==2.14.1+cu130 torchvision==0.29.1+cu130 --index-url https://download.pytorch.org/whl/cu130
+torch==2.14.1+cu130
+torchvision==0.29.1+cu130
+ultralytics==8.4.239
+rapidocr==3.10.1
+onnxruntime-gpu==1.32.0
+opencv-python==5.1.0.95
+numpy==2.5.4
+pillow==13.0.0
+scipy==1.18.1
+pyyaml==6.0.4
+tqdm==4.70.1
+requests==2.34.2
+pytest==9.0.2
