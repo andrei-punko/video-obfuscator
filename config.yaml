@@ -41,6 +41,14 @@ faces:
   hold_sec: 0.8
   # Interpolate between detections only if the gap is at most this long.
   max_gap_sec: 1.5
+  # Stabilise live face masks: average the centre over a centred time window
+  # and cover every face box inside it.  Removes per-sample "breathing" while
+  # never shrinking below the actual face box.  0 disables smoothing.
+  smooth_sec: 0.9
+  smooth_pad: 0.02
+  smooth_max_samples: 8
+  # Growth is immediate; contraction is relaxed to this fraction per second.
+  smooth_shrink_rate: 0.35
   # Reject tiny false positives (pixels, based on original face box).
   min_box_px: 14
   fill_color_rgb: [43, 46, 54]

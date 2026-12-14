@@ -173,6 +173,14 @@ def render_plan(
     frame_count = 0
     n_face_masks = 0
     n_text_masks = 0
+    # ffmpeg may emit one or two frames past the requested clip boundary
+    # (7202 instead of 7200 for a 240 s clip).  Those frames lie after every
+    # mask interval has ended, so the last frame would be published without
+    # any masks.  Cap the loop at the exact clip duration.
+    expected_frames = int(round(clip_duration * fps)) if clip_duration > 0 and fps > 0 else 0
+    frame_limit = expected_frames
+    if max_frames is not None:
+        frame_limit = min(expected_frames, max_frames) if expected_frames > 0 else max_frames
     if progress:
         print(f"[render] {info['name']} [{clip_start:.1f}s +{clip_duration:.1f}s] {w}x{h}@{fps:.2f} "
               f"encoder={encoder or pc['encoding'].get('encoder')} -> {out_path}", flush=True)
@@ -199,6 +207,8 @@ def render_plan(
     )
     try:
         for frame in iter_frames(info["path"], w, h, start=clip_start, duration=clip_duration):
+            if frame_limit > 0 and frame_count >= frame_limit:
+                break
             t = frame_count / fps
             t_mask = mask_offset + t
             # 1) text and region masks (never inside protected code rows)
@@ -218,8 +228,6 @@ def render_plan(
                 n_face_masks += len(boxes)
             writer.write(frame)
             frame_count += 1
-            if max_frames is not None and frame_count >= max_frames:
-                break
             now = time.time()
             if progress and now - last_log >= 5.0:
                 elapsed = max(now - t0, 1e-6)

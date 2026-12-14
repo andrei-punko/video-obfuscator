@@ -1,6 +1,7 @@
 """Tests for face mask geometry: interpolation, hold windows and expansions."""
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from video_obfuscator.faces import FaceGeometry
@@ -161,3 +162,63 @@ def test_min_pad_px_applies_to_tiny_faces() -> None:
 
     # w=h=10 -> fractional pads are 5.5/5.5/6.5/7.5; left/right raised to 6.
     assert geo.masks_at(0.0) == [pytest.approx((94.0, 93.5, 116.0, 117.5))]
+
+
+def _jittery_track(n: int = 36) -> dict:
+    rng = np.random.default_rng(7)
+    samples = []
+    for i in range(n):
+        t = i / 3.0
+        jitter = rng.normal(0.0, 3.0, 4)
+        grow = rng.normal(0.0, 4.0)
+        samples.append([
+            t,
+            1000.0 + jitter[0] - grow, 400.0 + jitter[1] - grow,
+            1200.0 + jitter[2] + grow, 700.0 + jitter[3] + grow, 0.9,
+        ])
+    return track(1, samples)
+
+
+def test_mask_smoothing_reduces_jitter_and_covers_raw_faces() -> None:
+    tr = _jittery_track()
+    smooth_cfg = make_cfg(
+        hold_sec=0.8, smooth_sec=0.9, smooth_pad=0.02,
+        smooth_max_samples=8, smooth_shrink_rate=0.35,
+    )
+    raw_geo = FaceGeometry([tr], make_cfg(hold_sec=0.8), frame_height=1080)
+    smooth_geo = FaceGeometry([tr], smooth_cfg, frame_height=1080)
+
+    times = [i / 3.0 for i in range(1, 35)]
+    raw_boxes = [raw_geo.masks_at(t)[0] for t in times]
+    smooth_boxes = [smooth_geo.masks_at(t)[0] for t in times]
+
+    # Every raw face box (not just the expanded one) must stay inside the
+    # stabilised mask; smoothing may only make the mask larger.
+    for t, sbox in zip(times, smooth_boxes):
+        for raw in raw_geo.raw_boxes_at(t):
+            assert sbox[0] <= raw[0] and sbox[1] <= raw[1]
+            assert sbox[2] >= raw[2] and sbox[3] >= raw[3]
+
+    raw_widths = np.array([b[2] - b[0] for b in raw_boxes])
+    smooth_widths = np.array([b[2] - b[0] for b in smooth_boxes])
+    raw_centers = np.array([[(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] for b in raw_boxes])
+    smooth_centers = np.array([[(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] for b in smooth_boxes])
+
+    # Step-to-step size changes and centre jitter are both clearly smaller.
+    assert np.abs(np.diff(smooth_widths)).mean() < 0.7 * np.abs(np.diff(raw_widths)).mean()
+    raw_jitter = np.abs(np.diff(raw_centers, axis=0)).sum(axis=1).mean()
+    smooth_jitter = np.abs(np.diff(smooth_centers, axis=0)).sum(axis=1).mean()
+    assert smooth_jitter < 0.7 * raw_jitter
+
+
+def test_mask_smoothing_does_not_bridge_long_gap() -> None:
+    tr = track(1, [
+        [0.0, 100.0, 100.0, 200.0, 200.0, 0.9],
+        [0.33, 104.0, 101.0, 204.0, 201.0, 0.9],
+        [3.0, 300.0, 100.0, 400.0, 200.0, 0.9],
+        [3.33, 302.0, 100.0, 402.0, 200.0, 0.9],
+    ])
+    geo = FaceGeometry([tr], make_cfg(hold_sec=0.35, smooth_sec=0.9), frame_height=1080)
+    assert geo.masks_at(1.5) == []
+    assert len(geo.masks_at(0.1)) == 1
+    assert len(geo.masks_at(3.2)) == 1

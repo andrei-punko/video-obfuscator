@@ -316,6 +316,90 @@ class FaceGeometry:
         self.min_pad = float(f.get("min_pad_px", 6))
         self.hold = float(f.get("hold_sec", 0.35))
         self.max_gap = float(f.get("max_gap_sec", 1.5))
+        # Optional offline stabilisation of live face masks.  Disabled when
+        # smooth_sec is absent/0 (unit tests and old plans keep the old path).
+        self.smooth_sec = float(f.get("smooth_sec", 0.0) or 0.0)
+        self.smooth_pad = float(f.get("smooth_pad", 0.02) or 0.0)
+        self.smooth_max_samples = max(1, int(f.get("smooth_max_samples", 8) or 8))
+        # Maximum relative shrink of a mask radius per second.  Growth is
+        # immediate (new pose must be covered); shrinking is relaxed so the
+        # mask does not pulse after every brief head movement.
+        self.smooth_shrink_rate = float(f.get("smooth_shrink_rate", 0.35) or 0.0)
+        self._prepare_smoothing()
+
+    def _prepare_smoothing(self) -> None:
+        """Turn jittery per-sample face boxes into steady, covering capsules.
+
+        For every sample we take a centred time window and build one box that:
+        * is centred on the window-averaged face centre (smooth motion);
+        * is large enough to contain every expanded face box in the window
+          (union coverage, so smoothing can never expose a face);
+        * changes size only when a larger/smaller extreme enters/leaves the
+          window, which removes the per-sample "breathing".
+        """
+        if self.smooth_sec <= 0:
+            return
+        half = self.smooth_sec * 0.5
+        for tr in self.tracks:
+            tr["smooth"] = None
+            if tr["id"] in self.static_ids or len(tr["samples"]) < 2:
+                continue
+            ts: list[float] = tr["ts"]
+            boxes = [self.expand(tuple(s[1:5])) for s in tr["samples"]]
+            n = len(boxes)
+            smooth_boxes: list[tuple[float, float, float, float]] = []
+            for i in range(n):
+                lo = i
+                while (
+                    lo - 1 >= 0
+                    and i - (lo - 1) <= self.smooth_max_samples
+                    and ts[i] - ts[lo - 1] <= half + 1e-6
+                    and (ts[lo] - ts[lo - 1]) <= self.max_gap
+                ):
+                    lo -= 1
+                hi = i
+                while (
+                    hi + 1 < n
+                    and (hi + 1) - i <= self.smooth_max_samples
+                    and ts[hi + 1] - ts[i] <= half + 1e-6
+                    and (ts[hi + 1] - ts[hi]) <= self.max_gap
+                ):
+                    hi += 1
+                cxs = [(boxes[j][0] + boxes[j][2]) * 0.5 for j in range(lo, hi + 1)]
+                cys = [(boxes[j][1] + boxes[j][3]) * 0.5 for j in range(lo, hi + 1)]
+                cx = sum(cxs) / len(cxs)
+                cy = sum(cys) / len(cys)
+                hw = max(
+                    abs(cxs[k] - cx) + (boxes[j][2] - boxes[j][0]) * 0.5
+                    for k, j in enumerate(range(lo, hi + 1))
+                )
+                hh = max(
+                    abs(cys[k] - cy) + (boxes[j][3] - boxes[j][1]) * 0.5
+                    for k, j in enumerate(range(lo, hi + 1))
+                )
+                hw *= 1.0 + self.smooth_pad
+                hh *= 1.0 + self.smooth_pad
+                smooth_boxes.append((cx, cy, hw, hh))
+
+            # Relax contraction: forward and backward passes let a peak radius
+            # decay by at most smooth_shrink_rate per second, so brief pose
+            # changes do not make the capsule pulse.
+            if self.smooth_shrink_rate > 0 and n >= 2:
+                for dim in (2, 3):
+                    vals = [b[dim] for b in smooth_boxes]
+                    for i in range(1, n):
+                        dt = max(0.0, ts[i] - ts[i - 1])
+                        vals[i] = max(vals[i], vals[i - 1] * (1.0 - self.smooth_shrink_rate * dt))
+                    for i in range(n - 2, -1, -1):
+                        dt = max(0.0, ts[i + 1] - ts[i])
+                        vals[i] = max(vals[i], vals[i + 1] * (1.0 - self.smooth_shrink_rate * dt))
+                    smooth_boxes = [
+                        (b[0], b[1], vals[k] if dim == 2 else b[2], vals[k] if dim == 3 else b[3])
+                        for k, b in enumerate(smooth_boxes)
+                    ]
+            tr["smooth"] = [
+                (cx - hw, cy - hh, cx + hw, cy + hh) for (cx, cy, hw, hh) in smooth_boxes
+            ]
 
     def expand(self, raw: tuple[float, float, float, float], *, extra: float = 0.0) -> tuple[float, float, float, float]:
         x0, y0, x1, y1 = raw
@@ -333,6 +417,29 @@ class FaceGeometry:
             ts: list[float] = tr["ts"]
             ss: list[list[float]] = tr["samples"]
             if t < ts[0] - self.hold or t > ts[-1] + self.hold:
+                continue
+            sm = tr.get("smooth")
+            if sm is not None:
+                # Stabilised boxes already cover every raw face box in their
+                # time window; interpolate/hold them without the old gap-based
+                # size wobble.
+                if t <= ts[0]:
+                    out.append(sm[0])
+                elif t >= ts[-1]:
+                    out.append(sm[-1])
+                else:
+                    i = bisect.bisect_right(ts, t) - 1
+                    i = max(0, min(i, len(ts) - 2))
+                    t0, t1 = ts[i], ts[i + 1]
+                    gap = t1 - t0
+                    if gap > self.max_gap:
+                        if t - t0 <= self.hold:
+                            out.append(sm[i])
+                        elif t1 - t <= self.hold:
+                            out.append(sm[i + 1])
+                        continue
+                    a = (t - t0) / max(gap, 1e-9)
+                    out.append(tuple(sm[i][k] * (1.0 - a) + sm[i + 1][k] * a for k in range(4)))
                 continue
             extra = 0.0
             if t <= ts[0]:
