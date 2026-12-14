@@ -14,12 +14,14 @@ from .runtime import configure_runtime, cuda_available
 from .mask_utils import draw_rounded_mask
 
 
-def make_tiles(w: int, h: int, nx: int = 2, ny: int = 2, overlap: float = 0.08) -> list[tuple[int, int, int, int]]:
-    """Overlapping 2x2 tile rectangles covering the frame.
+def make_tiles(w: int, h: int, nx: int = 3, ny: int = 3, overlap: float = 0.06) -> list[tuple[int, int, int, int]]:
+    """Overlapping 3x3 tile rectangles covering the frame.
 
     Upscaling each tile for the detector is what catches small faces in
     webcam overlays and 6-way galleries, including faces looking down or
-    turned away that the full-frame pass misses.
+    turned away that the full-frame pass misses.  A 3x3 grid (rather than 2x2)
+    sees a small top-right webcam overlay at 0.8 confidence instead of missing
+    it or producing 0.1-confidence partial boxes.
     """
     tw = int(math.ceil(w / nx * (1.0 + overlap)))
     th = int(math.ceil(h / ny * (1.0 + overlap)))
@@ -52,6 +54,11 @@ def _nms(
             return False
         aa = max(1.0, (a[2] - a[0]) * (a[3] - a[1]))
         ba = max(1.0, (b[2] - b[0]) * (b[3] - b[1]))
+        # Never union boxes of very different scale.  Otherwise a low-confidence
+        # tile false positive spanning half a window can swallow a real face and
+        # produce a giant mask.
+        if max(aa, ba) / min(aa, ba) > 2.2:
+            return False
         iou = inter / max(1e-9, aa + ba - inter)
         contain = inter / min(aa, ba)
         return iou >= iou_thr or contain >= contain_thr
@@ -145,21 +152,44 @@ class FaceDetector:
         full = self._extract(self._predict(frames, self.conf))
         if not use_tiles:
             return full
-        # One batch of 4 tiles per frame; 2 frames per detector call keeps VRAM modest.
+        # All tiles of one frame go through the detector in batches of up to 9.
         merged: list[list[tuple[float, float, float, float, float]]] = []
         for fi, frame in enumerate(frames):
             h, w = frame.shape[:2]
             rects = make_tiles(w, h)
             tiles = [frame[y0:y1, x0:x1].copy() for (x0, y0, x1, y1) in rects]
             tile_res: list[tuple[float, float, float, float, float]] = []
-            for j in range(0, len(tiles), 4):
-                chunk = tiles[j:j + 4]
+            for j in range(0, len(tiles), 9):
+                chunk = tiles[j:j + 9]
                 offs = [(float(rects[j + k][0]), float(rects[j + k][1])) for k in range(len(chunk))]
                 res = self._extract(self._predict(chunk, self.tile_conf), offs)
-                for rr in res:
-                    tile_res.extend(rr)
+                for k, rr in enumerate(res):
+                    rect = rects[j + k]
+                    tx0, ty0, tx1, ty1 = rect
+                    tile_area = max(1.0, float((tx1 - tx0) * (ty1 - ty0)))
+                    for d in rr:
+                        bx0, by0, bx1, by1, conf = d
+                        if bx1 - bx0 < 12 or by1 - by0 < 12:
+                            continue
+                        margin = 2.0
+                        # A face cut by an internal tile border is seen whole in
+                        # the overlapping neighbour tile.  Partial boxes are the
+                        # main source of duplicate tracks and bad unions.
+                        touches_internal = (
+                            (tx0 > 0 and bx0 <= tx0 + margin)
+                            or (tx1 < w and bx1 >= tx1 - margin)
+                            or (ty0 > 0 and by0 <= ty0 + margin)
+                            or (ty1 < h and by1 >= ty1 - margin)
+                        )
+                        if touches_internal:
+                            continue
+                        # Low-confidence boxes covering a huge part of a tile are
+                        # window/UI false positives, not faces.
+                        area_frac = (bx1 - bx0) * (by1 - by0) / tile_area
+                        if conf < 0.5 and area_frac > 0.25:
+                            continue
+                        tile_res.append(d)
             all_dets = full[fi] + tile_res
-            # Drop tiny boxes from the low-confidence tiled pass (icons, texture).
             all_dets = [d for d in all_dets if (d[2] - d[0]) >= 12 and (d[3] - d[1]) >= 12]
             merged.append(_nms(all_dets))
         return merged

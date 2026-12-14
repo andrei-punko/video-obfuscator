@@ -262,6 +262,12 @@ def analyze_code(boxes: list[TextBox]) -> CodeProtection:
             return False
         if _annot_re.match(t) or _struct_re.match(t):
             return True
+        # Inside a numbered row between code seeds, short comment-like text is
+        # part of the code listing even when OCR dropped the leading "//"
+        # (e.g. "abc -> bc ->").  Remote/overlay text was already rejected by
+        # the x-range check above.
+        if r["gutter"] and len(t) <= 45:
+            return True
         return False
 
     def _annotation_row(r: dict) -> bool:
@@ -269,6 +275,20 @@ def analyze_code(boxes: list[TextBox]) -> CodeProtection:
         return bool(non_gutter) and any(_annot_re.match(t) for t in non_gutter) and all(
             _annot_re.match(t) or _struct_re.match(t) for t in non_gutter
         )
+
+    def _leading_row_ok(r: dict, x0: float, x1: float) -> bool:
+        """A numbered code/comment row directly above the first code seed."""
+        if not r["gutter"]:
+            return _annotation_row(r)
+        for i in r["indices"]:
+            if _is_gutter_box(i):
+                continue
+            bx = boxes[i]
+            if not (x0 - 12 <= bx.cx <= x1 + x_slack):
+                return False
+            if len(bx.text.strip()) > 45:
+                return False
+        return True
 
     def _can_bridge(a: dict, b: dict) -> bool:
         """May two code seeds be joined across intervening numbered/annotation rows?"""
@@ -335,7 +355,7 @@ def analyze_code(boxes: list[TextBox]) -> CodeProtection:
             k = first_pos - 1
             prev_first_cy = cl[0]["cy"]
             scanned = 0
-            while k >= 0 and len(leading) < 4 and scanned < 16:
+            while k >= 0 and len(leading) < 8 and scanned < 28:
                 scanned += 1
                 prv = rows[k]
                 k -= 1
@@ -344,7 +364,7 @@ def analyze_code(boxes: list[TextBox]) -> CodeProtection:
                     continue
                 if prev_first_cy - prv["cy"] > max(1.25 * gap_thresh, 1.25 * med_h):
                     break
-                if not _annotation_row(prv):
+                if not _leading_row_ok(prv, x0, x1):
                     break
                 ok = True
                 for i in prv["indices"]:
