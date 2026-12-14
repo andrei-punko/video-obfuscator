@@ -17,25 +17,86 @@
 
 ## Требования
 
-- Windows (команды и пути в примерах — для Windows).
-- Python 3.12 (виртуальное окружение `.venv`).
-- `ffmpeg` и `ffprobe` в `PATH`. Для аппаратного кодирования нужна сборка ffmpeg с NVENC и/или QSV; `x264` работает без аппаратного энкодера.
-- NVIDIA GPU для PyTorch CUDA и ONNX Runtime GPU (проверено на RTX 3060 12 ГБ). Ориентир по видеопамяти — около 6 ГБ VRAM, но это не измеренный бенчмарк и не гарантия для любых разрешений и настроек.
-- Опционально: Intel GPU с поддержкой Quick Sync для энкодера `qsv`.
+- Windows 10/11 x64. Команды ниже — для PowerShell.
+- **Python 3.12** (ставится в виртуальное окружение `.venv`).
+- **ffmpeg и ffprobe в `PATH`** — сборка с `libx264`, а для аппаратного кодирования также с NVENC и/или QSV.
+- **NVIDIA GPU и актуальный драйвер NVIDIA** для PyTorch CUDA и ONNX Runtime GPU (проверено на RTX 3060 12 ГБ). Ориентир по видеопамяти — около 6 ГБ VRAM, но это не измеренный бенчмарк и не гарантия для любых разрешений и настроек. Без NVIDIA проект технически запустится на CPU (`--encoder x264`, OCR/детекторы на CPU), но это будет очень медленно.
+- **Опционально:** Intel GPU с драйвером и поддержкой Quick Sync (в наших тестах — Intel Arc A310) для энкодера `qsv`. **Intel GPU не обязателен:** проект не завязан на него, по умолчанию видео кодируется через NVENC на NVIDIA; без Intel всё работает так же, просто недоступен вариант `--encoder qsv` (и параллельный рендер на втором энкодере).
+- **Опционально:** Git, если проект клонируется или обновляется через git.
 - Веса моделей **не входят в репозиторий** и скачиваются скриптом `scripts/download_models.py`.
 - Для тестов используется `pytest` (входит в `requirements.txt`); тесты не требуют сети, GPU, ffmpeg и файлов моделей.
 
 ## Установка
 
-Из корня проекта (PowerShell):
+### 1. Системные компоненты
+
+Откройте PowerShell и установите Python 3.12 и ffmpeg (полная сборка Gyan.FFmpeg содержит NVENC, QSV и libx264):
+
+```powershell
+winget install -e --id Python.Python.3.12
+winget install -e --id Gyan.FFmpeg
+# опционально, если нужен git
+winget install -e --id Git.Git
+```
+
+После установки **закройте и заново откройте терминал**, чтобы обновился `PATH`, и проверьте:
+
+```powershell
+py -3.12 --version
+ffmpeg -version
+ffmpeg -hide_banner -encoders | findstr /I "nvenc qsv libx264"
+```
+
+В списке энкодеров должны быть `h264_nvenc` (NVIDIA), `h264_qsv` (Intel) и `libx264`.
+
+Драйверы GPU:
+
+- **NVIDIA:** актуальный драйвер GeForce/Studio с сайта NVIDIA или через Windows Update. Проверить карту и драйвер: `nvidia-smi`.
+- **Intel (только для QSV, опционально):** актуальный драйвер Intel Arc Graphics. Если QSV не нужен, устанавливать его не обязательно.
+
+Если `winget` недоступен: Python 3.12 скачайте с [python.org](https://www.python.org/downloads/windows/), ffmpeg — сборку с [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) (вариант full) или [BtbN](https://github.com/BtbN/FFmpeg-Builds/releases), распакуйте, например, в `C:\ffmpeg` и добавьте `C:\ffmpeg\bin` в переменную среды `PATH`.
+
+### 2. Виртуальное окружение Python
+
+Из корня проекта:
 
 ```powershell
 py -3.12 -m venv .venv
 .venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+```
 
+Если PowerShell запрещает запуск `Activate.ps1`, можно либо разрешить скрипты для текущего окна:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.venv\Scripts\Activate.ps1
+```
+
+либо вообще не активировать окружение, а вызывать `.venv\Scripts\python.exe` напрямую — все примеры команд в этом README так и сделаны.
+
+### 3. Зависимости Python
+
+Сначала установите CUDA-сборку PyTorch (её нет на обычном PyPI), затем остальные зависимости:
+
+```powershell
 pip install torch==2.14.1+cu130 torchvision==0.29.1+cu130 --index-url https://download.pytorch.org/whl/cu130
 pip install -r requirements.txt
+```
 
+`requirements.txt` содержит те же версии torch/torchvision, поэтому второй командой они не переустанавливаются; остальные пакеты (`ultralytics`, `rapidocr`, `onnxruntime-gpu`, `opencv-python` и др.) ставятся в `.venv`.
+
+Проверьте, что PyTorch видит GPU:
+
+```powershell
+python -c "import torch; print(torch.__version__, torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU')"
+```
+
+Ожидается `2.14.1+cu130 True <имя вашей NVIDIA GPU>`. Если вышло `False`, обновите драйвер NVIDIA и проверьте, что установлена именно CUDA-сборка torch, а не версия с PyPI.
+
+### 4. Модели
+
+```powershell
 .venv\Scripts\python.exe scripts\download_models.py
 ```
 
@@ -45,12 +106,14 @@ pip install -r requirements.txt
 - опционально `--face-model s` загружает `yolov8s-face-lindevs.pt`; `--skip-ocr` пропускает прогрев OCR;
 - инициализирует `OcrEngine`, чтобы RapidOCR скачал и прогрел модели PP-OCRv5 (детектор + признание с поддержкой кириллицы). Если прогрев OCR не удался, скрипт выводит предупреждение, но завершается успешно: RapidOCR повторит загрузку при первом использовании. Сами модели RapidOCR хранятся в кэше RapidOCR, а не в репозитории.
 
-Проверить ffmpeg и доступность энкодеров:
+### 5. Проверка установки
 
 ```powershell
-ffmpeg -version
-ffmpeg -hide_banner -encoders | findstr /I "nvenc qsv libx264"
+.venv\Scripts\python.exe -m pytest -q
+.venv\Scripts\python.exe -m video_obfuscator --help
 ```
+
+Тесты должны пройти (62 теста), а справка — показать список подкоманд. После этого можно переходить к разделу «Быстрый старт».
 
 ## Быстрый старт
 
