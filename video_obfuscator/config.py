@@ -22,7 +22,7 @@ DEFAULTS: dict[str, Any] = {
         "face_conf": 0.20,
         "face_iou": 0.50,
     },
-    "sampling": {"face_fps": 3.0, "ocr_fps": 1.0, "ocr_min_interval_sec": 0.5},
+    "sampling": {"face_fps": 3.0, "ocr_fps": 1.0, "tiled_every": 3},
     "faces": {
         "expand_left": 0.55,
         "expand_right": 0.55,
@@ -37,7 +37,6 @@ DEFAULTS: dict[str, Any] = {
         "smooth_shrink_rate": 0.35,
         "min_box_px": 14,
         "fill_color_rgb": [43, 46, 54],
-        "edge_soft_px": 2.0,
     },
     "text": {
         "enabled": True,
@@ -82,7 +81,6 @@ DEFAULTS: dict[str, Any] = {
         "qsv": {"preset": "slow", "global_quality": 17, "look_ahead": 1},
         "x264": {"preset": "medium", "crf": 17},
     },
-    "render": {"review_interval_sec": 30, "preview_fps": 0.2, "keep_faststart": True},
 }
 
 

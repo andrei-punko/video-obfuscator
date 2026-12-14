@@ -11,7 +11,7 @@ models:
   face_img_size: 960
   face_conf: 0.20
   face_iou: 0.50
-  # Second pass over 2x2 overlapping tiles catches small/occluded faces
+  # Second pass over 3x3 overlapping tiles catches small/occluded faces
   # (webcam overlays, galleries, faces looking down).
   face_tiled: true
   face_tile_conf: 0.08
@@ -23,8 +23,6 @@ sampling:
   # Run the slower tiled face pass on every Nth face sample (3 = once per
   # second at face_fps=3).  Frames aligned with OCR always use the tiled pass.
   tiled_every: 3
-  # Do not OCR more often than this while the frame is nearly unchanged.
-  ocr_min_interval_sec: 0.5
 
 faces:
   # Expansion of the face detector box (YOLO/WIDER face box: forehead..chin, cheeks).
@@ -51,8 +49,8 @@ faces:
   smooth_shrink_rate: 0.35
   # Reject tiny false positives (pixels, based on original face box).
   min_box_px: 14
+  # Colour of face capsules (and, unless overridden, text/region masks).
   fill_color_rgb: [43, 46, 54]
-  edge_soft_px: 2.0
 
 text:
   enabled: true
@@ -183,9 +181,3 @@ encoding:
   x264:
     preset: medium
     crf: 17
-
-render:
-  # Progress and review sheets every N seconds of output.
-  review_interval_sec: 30
-  preview_fps: 0.2
-  keep_faststart: true

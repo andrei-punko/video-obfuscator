@@ -509,9 +509,8 @@ class FaceGeometry:
 def draw_face_masks(frame: np.ndarray, boxes: list[tuple[float, float, float, float]], cfg: dict[str, Any]) -> None:
     f = cfg["faces"]
     rgb = tuple(f.get("fill_color_rgb", [43, 46, 54]))
-    soft = float(f.get("edge_soft_px", 2.0))
     for box in boxes:
-        draw_rounded_mask(frame, box, rgb=rgb, soft_px=soft, capsule=True)
+        draw_rounded_mask(frame, box, rgb=rgb, soft_px=1.5, capsule=True)
 
 
 def make_face_detector(cfg: dict[str, Any]) -> FaceDetector:
