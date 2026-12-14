@@ -29,7 +29,7 @@ DEFAULTS: dict[str, Any] = {
         "expand_top": 0.65,
         "expand_bottom": 0.75,
         "min_pad_px": 8,
-        "hold_sec": 0.35,
+        "hold_sec": 0.8,
         "max_gap_sec": 1.5,
         "min_box_px": 14,
         "fill_color_rgb": [43, 46, 54],

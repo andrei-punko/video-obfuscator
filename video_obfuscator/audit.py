@@ -1,13 +1,14 @@
 """Post-render verification on the finished video file."""
 from __future__ import annotations
 
+import copy
 import json
 import time
 from pathlib import Path
 from typing import Any
 
 from .config import work_dir
-from .faces import make_face_detector
+from .faces import FaceGeometry, make_face_detector
 from .media import iter_frames
 from .probe import probe_video
 
@@ -21,11 +22,16 @@ def audit_faces(
     start: float = 0.0,
     duration: float | None = None,
     progress: bool = True,
+    plan: dict[str, Any] | str | Path | None = None,
+    plan_offset: float = 0.0,
 ) -> dict[str, Any]:
     """Run an independent dense face scan over the rendered file.
 
-    Any detected face means the detector sees an open face in the output.
-    The masks themselves are flat capsules and should not trigger the detector.
+    Any detected face outside the planned face masks means the detector sees
+    an open face in the output.  When a plan is supplied, detections whose
+    centre lies inside a planned face mask are counted as mask artefacts (the
+    detector occasionally fires on a dark capsule + toolbar edge) instead of
+    as leaks.  Everything outside the planned masks is still reported.
     """
     path = Path(output_path)
     info = probe_video(path)
@@ -35,20 +41,54 @@ def audit_faces(
     dur = float(duration) if duration else max(0.0, info.duration - start)
     findings: list[dict[str, Any]] = []
     n = 0
+    ignored_artifacts = 0
+    geo: FaceGeometry | None = None
+    plan_label: str | None = None
+    if plan is not None:
+        if isinstance(plan, (str, Path)):
+            with open(plan, "r", encoding="utf-8") as f:
+                pdata = json.load(f)
+            plan_label = str(plan)
+        else:
+            pdata = plan
+            plan_label = "dict"
+        pc = copy.deepcopy(cfg)
+        for key in ("faces", "text"):
+            if key in pdata.get("config", {}):
+                pc[key] = copy.deepcopy(pdata["config"][key])
+        geo = FaceGeometry(pdata.get("face_tracks", []), pc, frame_height=h)
     t0 = time.time()
     frames = iter_frames(path, w, h, fps=sample_fps, start=start, duration=dur)
     batch: list[tuple[float, Any]] = []
     BATCH = 4
 
+    def _inside_planned_mask(t_plan: float, box: tuple[float, ...]) -> bool:
+        if geo is None:
+            return False
+        cx = (box[0] + box[2]) * 0.5
+        cy = (box[1] + box[3]) * 0.5
+        for (mx0, my0, mx1, my1) in geo.masks_at(t_plan):
+            if mx0 - 2 <= cx <= mx1 + 2 and my0 - 2 <= cy <= my1 + 2:
+                return True
+        return False
+
     def flush() -> None:
+        nonlocal ignored_artifacts
         if not batch:
             return
         res = det.detect_batch([f for _, f in batch], tiled=True)
-        for (t, _), ds in zip(batch, res):
-            hits = [d for d in ds if d[4] >= conf_threshold]
+        for (t_rel, _), ds in zip(batch, res):
+            hits = []
+            for d in ds:
+                if d[4] < conf_threshold:
+                    continue
+                if _inside_planned_mask(plan_offset + t_rel, d):
+                    ignored_artifacts += 1
+                else:
+                    hits.append(d)
             if hits:
                 findings.append({
-                    "t": round(start + t, 3),
+                    "t": round(start + t_rel, 3),
                     "faces": [[round(float(v), 1) for v in d] for d in hits],
                 })
         batch.clear()
@@ -68,6 +108,9 @@ def audit_faces(
         "sample_fps": sample_fps,
         "frames_checked": n,
         "threshold": conf_threshold,
+        "plan": plan_label,
+        "plan_offset": float(plan_offset),
+        "ignored_mask_artifacts": ignored_artifacts,
         "finding_frames": len(findings),
         "findings": findings[:500],
         "elapsed_sec": round(time.time() - t0, 1),
@@ -75,7 +118,8 @@ def audit_faces(
     }
     if progress:
         print(f"[audit] {info.name}: checked {n} frames at {sample_fps:g} fps, "
-              f"findings={len(findings)} -> {'PASS' if report['passed'] else 'REVIEW'}", flush=True)
+              f"findings={len(findings)} (ignored mask artifacts={ignored_artifacts}) -> "
+              f"{'PASS' if report['passed'] else 'REVIEW'}", flush=True)
     return report
 
 

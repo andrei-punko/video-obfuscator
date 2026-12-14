@@ -36,7 +36,9 @@ faces:
   # Minimum expansion in pixels, useful for tiny faces.
   min_pad_px: 6
   # Keep a track alive for this long after its last detection / before its first one.
-  hold_sec: 0.35
+  # 0.8 s covers faces that appear right after a video-call layout change, before the
+  # next sampled detection; the cost is a short harmless over-mask on the old scene.
+  hold_sec: 0.8
   # Interpolate between detections only if the gap is at most this long.
   max_gap_sec: 1.5
   # Reject tiny false positives (pixels, based on original face box).

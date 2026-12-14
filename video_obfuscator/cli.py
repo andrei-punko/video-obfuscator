@@ -232,7 +232,18 @@ def cmd_audit(args: argparse.Namespace) -> int:
         p = cand if cand.exists() else p
     if not p.exists():
         raise SystemExit(f"Output video not found: {args.output}")
-    rep = audit_faces(p, cfg, sample_fps=args.fps, conf_threshold=args.conf, start=args.start, duration=args.duration)
+    # Plan is optional: explicit --plan or auto-inferred from <stem>_anonymized.mp4.
+    plan_arg = args.plan
+    if plan_arg is None:
+        stem = p.stem
+        if stem.endswith("_anonymized"):
+            cand = work_dir(cfg) / "plans" / f"{stem[:-len('_anonymized')]}.json"
+            if cand.exists():
+                plan_arg = str(cand)
+    rep = audit_faces(p, cfg, sample_fps=args.fps, conf_threshold=args.conf, start=args.start, duration=args.duration,
+                      plan=plan_arg, plan_offset=float(args.plan_offset or 0.0))
+    if plan_arg:
+        print(f"[audit] plan: {plan_arg} (offset {float(args.plan_offset or 0.0):.2f}s)")
     # Audio delivery check (integrated loudness + true peak), independent of the render log.
     amode = audio_mode(cfg)
     if amode != "skip":
@@ -385,6 +396,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--duration", type=float, default=None)
     sp.add_argument("--audio", choices=["yt", "copy", "skip"], default=None,
                     help="expected audio mode: yt checks loudness targets, copy/skip only measure or skip audio")
+    sp.add_argument("--plan", default=None, help="plan JSON; detections inside planned face masks are ignored as mask artefacts")
+    sp.add_argument("--plan-offset", type=float, default=0.0,
+                    help="time offset (seconds) from the start of the rendered file to plan-clip time (for trimmed renders)")
     sp.set_defaults(func=cmd_audit)
 
     sp = sub.add_parser("mask-region", help="manually cover a region for a clip-relative time interval")
