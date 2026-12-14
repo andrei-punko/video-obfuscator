@@ -225,6 +225,7 @@ def cmd_batch(args: argparse.Namespace) -> int:
 
 def cmd_audit(args: argparse.Namespace) -> int:
     cfg = load_config(args.config)
+    _apply_audio_override(cfg, args)
     p = Path(args.output)
     if not p.exists():
         cand = output_dir(cfg) / args.output
@@ -233,12 +234,21 @@ def cmd_audit(args: argparse.Namespace) -> int:
         raise SystemExit(f"Output video not found: {args.output}")
     rep = audit_faces(p, cfg, sample_fps=args.fps, conf_threshold=args.conf, start=args.start, duration=args.duration)
     # Audio delivery check (integrated loudness + true peak), independent of the render log.
-    ast = measure_output_audio(p, cfg)
-    if ast is not None:
-        ok, issues = audio_ok(ast, cfg)
-        rep["audio"] = {"stats": ast.to_dict(), "passed": ok, "issues": issues,
-                        "mode_expected": audio_mode(cfg), "audio_codec": "aac" if audio_mode(cfg) == "yt" else "source"}
-        print(f"[audit] audio: {ast.input_i} LUFS, TP {ast.input_tp} dBTP, LRA {ast.input_lra} -> {'OK' if ok else 'CHECK: ' + '; '.join(issues)}")
+    amode = audio_mode(cfg)
+    if amode != "skip":
+        ast = measure_output_audio(p, cfg)
+        if ast is not None:
+            if amode == "yt":
+                ok, issues = audio_ok(ast, cfg)
+                verdict = "OK" if ok else "CHECK: " + "; ".join(issues)
+            else:
+                # Archive copy mode: loudness is reported for information only.
+                ok, issues = True, []
+                verdict = "measured (copy mode, normalization not required)"
+            rep["audio"] = {"stats": ast.to_dict(), "passed": ok, "issues": issues, "mode_expected": amode}
+            print(f"[audit] audio: {ast.input_i} LUFS, TP {ast.input_tp} dBTP, LRA {ast.input_lra} -> {verdict}")
+            if not ok:
+                rep["passed"] = False
     out = save_audit_report(rep, cfg)
     print(f"[audit] report -> {out}")
     if rep["findings"]:
@@ -373,6 +383,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--conf", type=float, default=0.20)
     sp.add_argument("--start", type=float, default=0.0)
     sp.add_argument("--duration", type=float, default=None)
+    sp.add_argument("--audio", choices=["yt", "copy", "skip"], default=None,
+                    help="expected audio mode: yt checks loudness targets, copy/skip only measure or skip audio")
     sp.set_defaults(func=cmd_audit)
 
     sp = sub.add_parser("mask-region", help="manually cover a region for a clip-relative time interval")
