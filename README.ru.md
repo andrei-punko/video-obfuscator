@@ -1,5 +1,7 @@
 # video-obfuscator
 
+[![CI](https://github.com/andrei-punko/video-obfuscator/actions/workflows/ci.yml/badge.svg)](https://github.com/andrei-punko/video-obfuscator/actions/workflows/ci.yml)
+
 [English](README.md) | Русский
 
 Локальный анонимайзер видеозаписей интервью для публикации. Программа закрывает лица крупной пиксельной мозаикой внутри непрозрачных «капсул» (живые лица) и дисков (статичные портреты), маскирует весь текст вне защищённых строк кода (включая фото/аватары, подписи участников, чаты, документы и браузерный интерфейс), но оставляет читаемым демонстрируемый исходный код. Результат рендерится одним проходом в H.264 и проходит автоматический аудит.
@@ -286,6 +288,8 @@ python -c "import torch; print(torch.__version__, torch.cuda.is_available(), tor
 
 Тесты используют только синтетические данные и установленные зависимости проекта: не обращаются к сети, GPU, ffmpeg и файлам моделей, не читают `config.local.yaml`.
 
+Те же тесты автоматически запускаются в GitHub Actions на каждый push в `main` и каждый pull request (`.github/workflows/ci.yml`, `ubuntu-latest`, Python 3.12). В CI ставятся только лёгкие зависимости для тестов (`numpy`, `opencv-python-headless`, `pyyaml`, `pytest`) — torch, RapidOCR, ONNX Runtime и ffmpeg для тестов не нужны.
+
 ## Параметры конфигурации
 
 Все параметры лежат в `config.yaml`; локальные переопределения — в `config.local.yaml` (сливается с `config.yaml`). Значения по умолчанию рассчитаны на публичный режим и загрузку на YouTube. Ниже расшифровка каждого параметра.
@@ -506,6 +510,9 @@ video-obfuscator/
 │  └─ encoder-benchmark.md     # сравнение NVENC / QSV / x264 на мелком коде
 ├─ config.yaml                # отслеживаемые настройки по умолчанию
 ├─ requirements.txt
+├─ .github/
+│  └─ workflows/
+│     └─ ci.yml                # GitHub Actions: pytest на push/PR
 ├─ .gitignore
 ├─ README.md
 └─ README.ru.md
