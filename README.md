@@ -22,7 +22,7 @@ A local video anonymizer for interview recordings. It covers faces with a coarse
 
 ![Synthetic example: original interview frame and the obfuscated result](docs/example.png)
 
-A synthetic example (not a real interview frame): on the left is the original mock screen, on the right is the result after processing — faces are pixelated, participant names and the address-bar URL are masked, while code, chat, and other screen text stay readable.
+A synthetic example (not a real interview frame): on the left is the original mock screen, on the right is the result after processing — faces are pixelated, participant names (including the chat sender) and the address-bar URL are masked, while code and chat messages stay readable.
 
 ## Requirements
 
