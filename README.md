@@ -280,6 +280,15 @@ On a full video, an audit at 1 fps takes about 10–15 minutes. A long render is
 
 `run_detached.py` does not wait for the command to finish, so start the audit only after the render is done and `output/video_anonymized.mp4` exists. The audit picks up the matching plan automatically (for `output/video_anonymized.mp4` — `work/plans/video.json`), so `--plan` can be omitted; when rendering a sub-range from a larger plan, add `--plan-offset SEC`.
 
+### When to do the manual review
+
+The automated `audit` and the manual human review are separate checks done at different stages:
+
+1. **Before rendering (after `analyze` and `preview`).** Review the "original | mask" sheets and the plan (`protected_code_samples`, `text_masks`). Fix masks with `mask-region`/`allow-box` and rebuild previews until the plan looks right. This is the cheapest point to fix masks: only the plan changes, not the video.
+2. **After rendering (after `audit`).** Run `audit` on the finished file. If it reports findings or `done_with_issues`, inspect the flagged timestamps in the output video, compare them with the source, add manual masks to the plan if needed, then **re-render and run `audit` again**. Do not publish a file with unresolved findings. Also check the audio report in `work/audits/*_audio.json`.
+3. **After a clean `audit` (before publishing).** Watch the finished video (or at least sample frames and every section with code, screen sharing, chats, notifications, small previews/thumbnails, and any non-text personal data). `audit` only looks for faces and checks loudness; it does not detect unrecognised text, icons, documents, photos without faces, or background details. The final human review is mandatory before upload.
+4. **For batches.** `batch` does not run `audit`; run `audit` for every output file, then do the human review of each finished video before publishing.
+
 ### Tests
 
 ```powershell
