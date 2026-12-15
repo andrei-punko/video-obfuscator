@@ -340,7 +340,7 @@ def cmd_allow_box(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="video_obfuscator", description="Anonymize interview videos: faces and non-code text masked, code kept readable.")
+    p = argparse.ArgumentParser(prog="video_obfuscator", description="Anonymize interview videos: faces and participant names masked, code and other text kept readable.")
     p.add_argument("--config", default=None, help="path to config.yaml (default: project config.yaml)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -348,7 +348,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--input-dir", default=None)
     sp.set_defaults(func=cmd_inventory)
 
-    sp = sub.add_parser("analyze", help="detect faces and non-code text, write plan.json")
+    sp = sub.add_parser("analyze", help="detect faces, participant names and address-bar URLs, write plan.json")
     sp.add_argument("target", nargs="?", default="all", help="video file, name, or 'all'")
     sp.add_argument("--all", action="store_true")
     sp.add_argument("--only", default=None, help="comma-separated substrings to filter when target=all")

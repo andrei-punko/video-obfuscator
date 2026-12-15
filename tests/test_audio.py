@@ -134,6 +134,7 @@ def test_audio_ok_rejects_unavailable_measurements(bad: str) -> None:
         ("copy", "copy"),
         ("COPY", "copy"),
         ("passthrough", "copy"),
+        ("skip", "skip"),
     ],
 )
 def test_audio_mode_resolves_aliases(value: str, expected: str) -> None:

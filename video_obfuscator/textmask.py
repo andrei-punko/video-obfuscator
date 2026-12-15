@@ -1,22 +1,110 @@
-"""Text policy for public mode.
+"""Participant-label masking policy.
 
-Default rule: mask every OCR text box that is not part of a protected code
-listing and is not a known harmless UI caption.  This catches participant
-labels, large name cards, initials avatars, chat text, URLs, browser tabs,
-bookmarks, window titles and personal documents without needing a separate
-detector for each of them.
+OCR reads the frame and zoomed face regions, but only captions that look
+like a person's first name or surname are masked.  All other screen text
+(task statements, code, documents, chat messages) is left untouched.
 
-All decisions are recorded in the plan, so a redacted region can later be
-reviewed/allowed explicitly.
+Initials-only labels ("И. П.", "IP") are intentionally left visible.
 """
 from __future__ import annotations
 
-import difflib
 import re
 from dataclasses import dataclass
 
-from .code_guard import CodeProtection
 from .ocr import TextBox
+
+DEFAULT_STOPWORDS = [
+    # Russian UI / grammar words and common non-name captions
+    "вы", "ты", "я", "мы", "он", "она", "они", "это",
+    "камера", "микрофон", "говорит", "говорящий", "экран", "чат",
+    "участники", "участник", "выйти", "реакции", "запись", "ещё", "еще",
+    "вкл", "выкл", "задача", "условие", "пример", "решение", "ответ",
+    "вход", "выход", "примечание", "описание", "настройки", "свернуть",
+    "развернуть", "закрыть", "поиск", "интервью", "вопрос", "ответы",
+    # English UI / grammar words and common non-name captions
+    "you", "camera", "microphone", "mic", "speaking", "screen", "chat",
+    "participants", "participant", "leave", "reactions", "record",
+    "mute", "unmute", "video", "search", "settings", "more", "stop",
+    "start", "share", "task", "problem", "example", "solution", "answer",
+    "input", "output", "note", "description", "meeting", "everyone",
+]
+
+_LETTERS = r"A-Za-zА-Яа-яЁё"
+_TOKEN_RE = re.compile(rf"^[{_LETTERS}]+(?:[-'’][{_LETTERS}]+)*$")
+_VOWELS = set("aeiouyAEIOUYаеёиоуыэюяАЕЁИОУЫЭЮЯ")
+_TRAILING_PAREN_RE = re.compile(r"\s*\([^)]{1,24}\)\s*$")
+
+
+def _strip_edges(tok: str) -> str:
+    return tok.strip(" \t.,:;!?\"'«»„“”()[]{}")
+
+
+def _is_initial_token(tok: str) -> bool:
+    """A single letter (with optional dot) or a short dotted/all-caps initials run."""
+    core = _strip_edges(tok).replace(".", "")
+    if not core:
+        return False
+    if len(core) == 1 and re.fullmatch(rf"[{_LETTERS}]", core):
+        return True
+    # "ИП", "IP", "АБВ": short all-caps token with no lowercase letters.
+    if 2 <= len(core) <= 3 and core.isupper() and re.fullmatch(rf"[{_LETTERS}]+", core):
+        # Single-syllable real names like "Ян" or "Лев" are rare; leaving them
+        # visible is preferable to masking acronyms/initials.
+        if not (core.lower() in {"ян", "лев", "лея", "ия", "лия"}):
+            return True
+    return False
+
+
+def looks_like_person_name(text: str, stopwords: set[str] | None = None) -> bool:
+    """Heuristic: does this OCR caption contain a first name or surname?
+
+    Visible labels like "Иван Петров", "Анна", "Ivan P." return True;
+    initials-only labels ("И. П.", "IP") and UI captions ("Камера", "Вы")
+    return False.
+    """
+    raw = (text or "").strip()
+    if not raw or len(raw) > 60:
+        return False
+    # Drop role suffixes such as "(Host)" or "(Вы)".
+    raw = _TRAILING_PAREN_RE.sub("", raw).strip()
+    if not raw:
+        return False
+    if any(ch.isdigit() for ch in raw):
+        return False
+    # Sentence-like punctuation almost always means prose from a shared screen.
+    if any(ch in raw for ch in ",;:!?()[]{}<>/\\|@#_=+*&^%$~\"«»„“”…"):
+        return False
+
+    stop = stopwords if stopwords is not None else {w.lower() for w in DEFAULT_STOPWORDS}
+    tokens = raw.split()
+    if not tokens or len(tokens) > 4:
+        return False
+
+    words: list[str] = []
+    for tok in tokens:
+        cleaned = tok.strip(".,")
+        if not cleaned:
+            continue
+        if _is_initial_token(tok):
+            continue
+        # A token with internal dots (e.g. "И.П.") is initials, not a name word.
+        if "." in tok.strip("."):
+            dotted = tok.replace(".", "")
+            if dotted and all(len(part) <= 1 for part in tok.split(".") if part):
+                continue
+            if _is_initial_token(dotted):
+                continue
+            return False
+        if not _TOKEN_RE.fullmatch(cleaned):
+            return False
+        parts = re.split(r"[-'’]", cleaned)
+        if not all(p and p[0].isupper() for p in parts):
+            return False
+        if cleaned.lower() in stop:
+            return False
+        words.append(cleaned)
+
+    return bool(words)
 
 
 @dataclass
@@ -36,66 +124,44 @@ class TextMaskCandidate:
 
 
 class TextPolicy:
+    """Selects name-bearing participant captions from face-probe OCR boxes."""
+
     def __init__(self, cfg: dict) -> None:
-        t = cfg["text"]
+        t = cfg.get("text", {})
         self.min_conf = float(t.get("min_conf", 0.45))
         self.pad_frac = float(t.get("pad_frac", 0.18))
         self.min_pad_px = int(t.get("min_pad_px", 3))
         self.max_pad_px = int(t.get("max_pad_px", 10))
-        self.allowlist = {self._norm(x) for x in t.get("allowlist", []) if str(x).strip()}
-        self.skip_res = [re.compile(p, re.I) for p in t.get("skip_regexes", [])]
-        self.url_re = re.compile(t.get("url_regex", r"$^"), re.I)
+        raw_stop = t.get("stopwords")
+        self.stopwords = {str(w).strip().lower() for w in raw_stop if str(w).strip()} if raw_stop else {
+            w.lower() for w in DEFAULT_STOPWORDS
+        }
+        self.url_re = re.compile(
+            t.get(
+                "url_regex",
+                r"(?:https?://|www\.|[\w.-]+\.(?:ru|com|org|net|io|team|dev|me|by|kz|ua|su|info|app|ai|co)(?:/|\b)|[\w.-]+\.[A-Za-z]{2,}/)\S*",
+            ),
+            re.I,
+        )
 
-    @staticmethod
-    def _norm(s: str) -> str:
-        s = s.strip().lower()
-        s = re.sub(r"[\s\u00a0]+", " ", s)
-        s = s.strip(" \t.,:;!?…•·|")
-        return s
+    def is_name_label(self, text: str) -> bool:
+        return looks_like_person_name(text, self.stopwords)
 
     def is_url(self, text: str) -> bool:
         return bool(self.url_re.search(text or ""))
 
-    def _allow_match(self, norm: str) -> bool:
-        if not norm:
-            return False
-        if norm in self.allowlist:
-            return True
-        # OCR of small UI captions is imperfect ("Purticipants", "Chut").
-        # Only fuzzy-match reasonably long single phrases against benign words.
-        if " " not in norm and len(norm) >= 4:
-            for word in self.allowlist:
-                if " " in word or len(word) < 4:
-                    continue
-                if abs(len(word) - len(norm)) > 2:
-                    continue
-                if difflib.SequenceMatcher(None, norm, word).ratio() >= 0.86:
-                    return True
-        return False
-
-    def is_benign(self, text: str) -> bool:
-        raw = (text or "").strip()
-        if not raw:
-            return True
-        if self.is_url(raw):
-            return False
-        norm = self._norm(raw)
-        if not norm:
-            return True
-        if self._allow_match(norm):
-            return True
-        for rx in self.skip_res:
-            if rx.match(raw) or rx.match(norm):
-                return True
-        # Single glyphs/letters are OCR noise around icons and never carry a usable name.
-        if len(raw) <= 1:
-            return True
-        # Pure UI toolbar captions that are not in the allowlist yet.
-        return False
+    def url_candidates(self, boxes: list[TextBox], width: int, height: int) -> list[TextMaskCandidate]:
+        out: list[TextMaskCandidate] = []
+        for b in boxes:
+            if b.score < self.min_conf:
+                continue
+            if b.w < 2 or b.h < 6 or not self.is_url(b.text):
+                continue
+            out.append(TextMaskCandidate(self.pad_box(b, width, height), b.text, b.score, "url"))
+        return out
 
     def pad_box(self, b: TextBox, w: int, h: int) -> tuple[float, float, float, float]:
         pad = max(self.min_pad_px, min(self.max_pad_px, int(round(b.h * self.pad_frac))))
-        # Slightly wider horizontal padding for tiny UI labels.
         px = pad + 2
         return (
             max(0.0, b.x0 - px),
@@ -104,26 +170,14 @@ class TextPolicy:
             min(float(h), b.y1 + pad),
         )
 
-    def candidates(
-        self,
-        boxes: list[TextBox],
-        protection: CodeProtection,
-        width: int,
-        height: int,
-    ) -> list[TextMaskCandidate]:
+    def candidates(self, boxes: list[TextBox], width: int, height: int) -> list[TextMaskCandidate]:
         out: list[TextMaskCandidate] = []
-        for i, b in enumerate(boxes):
-            if i in protection.protected:
-                continue
+        for b in boxes:
             if b.score < self.min_conf:
                 continue
             if b.w < 2 or b.h < 6:
                 continue
-            if self.is_url(b.text):
-                reason = "url"
-            elif self.is_benign(b.text):
+            if not self.is_name_label(b.text):
                 continue
-            else:
-                reason = "text"
-            out.append(TextMaskCandidate(self.pad_box(b, width, height), b.text, b.score, reason))
+            out.append(TextMaskCandidate(self.pad_box(b, width, height), b.text, b.score, "name"))
         return out

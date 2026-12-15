@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 import time
 from pathlib import Path
 from typing import Any
@@ -9,7 +8,6 @@ from typing import Any
 import cv2
 import numpy as np
 
-from .code_guard import analyze_code
 from .config import work_dir
 from .faces import FaceGeometry, build_tracks, make_face_detector
 from .media import iter_frames
@@ -42,84 +40,16 @@ def _dedupe_boxes(boxes: list[TextBox], iou_thr: float = 0.40) -> list[TextBox]:
     return kept
 
 
-def _rescale_boxes(boxes: list[TextBox], scale: float) -> list[TextBox]:
-    return [TextBox(b.x0 / scale, b.y0 / scale, b.x1 / scale, b.y1 / scale, b.text, b.score) for b in boxes]
-
-
-def _needs_second_scale(
-    candidates: list[Any], w: int, h: int, policy: TextPolicy
-) -> bool:
-    """Decide whether a 1.5x full-frame OCR pass is worth its cost.
-
-    The second pass is for dense non-code text (documents, chats, large name
-    cards), where the 1x detector occasionally misses a whole line.  Plain
-    code-share frames do not pay for it: only a few UI captions lie outside
-    protected code there.
-    """
-    content = 0
-    for c in candidates:
-        x0, y0, x1, y1 = c.box
-        cy = (y0 + y1) * 0.5
-        if cy < 0.10 * h or cy > 0.965 * h:
-            continue
-        if len(c.text.strip()) < 4:
-            continue
-        if (x1 - x0) >= 0.20 * w:
-            return True
-        content += 1
-    return content >= 6
-
-
-_CHAT_HEADER_RE = re.compile(r"\bto\s+(?:everyone|all)\b|\u2192", re.I)
-
-
-def _chat_avatar_probe_boxes(
-    engine: OcrEngine,
-    frame: np.ndarray,
-    candidates: list[Any],
-) -> list[TextBox]:
-    """Catch small initials avatars next to chat headers.
-
-    Video-call chat headers ("Name to Everyone") have a 28 px avatar to the
-    left with 1-2 white initials; the full-frame OCR pass regularly misses
-    those tiny glyphs.  A 2x crop around the header reads them reliably.
-    """
-    H, W = frame.shape[:2]
-    out: list[TextBox] = []
-    seen: list[tuple[float, float, float, float]] = []
-    for c in candidates:
-        if not _CHAT_HEADER_RE.search(c.text or ""):
-            continue
-        x0, y0, x1, y1 = [float(v) for v in c.box]
-        if any(abs(x0 - sx) < 30 and abs(y0 - sy) < 20 for sx, sy, _, _ in seen):
-            continue
-        seen.append((x0, y0, x1, y1))
-        h = max(12.0, y1 - y0)
-        rx0 = int(max(0, x0 - max(80.0, 3.2 * h)))
-        ry0 = int(max(0, y0 - 0.8 * h))
-        rx1 = int(min(W, x1 + 10))
-        ry1 = int(min(H, y1 + 2.6 * h))
-        rw, rh = rx1 - rx0, ry1 - ry0
-        if rw < 20 or rh < 20:
-            continue
-        scale = 2.0
-        up = cv2.resize(frame[ry0:ry1, rx0:rx1], (int(rw * scale), int(rh * scale)), interpolation=cv2.INTER_CUBIC)
-        for b in engine.read(up):
-            out.append(TextBox(b.x0 / scale + rx0, b.y0 / scale + ry0,
-                               b.x1 / scale + rx0, b.y1 / scale + ry0, b.text, b.score))
-    return out
-
-
 def _caption_probe_boxes(
     engine: OcrEngine,
     frame: np.ndarray,
     faces: list[tuple[float, float, float, float, float]],
 ) -> list[TextBox]:
-    """Second OCR pass on 2x-upscaled regions around detected faces.
+    """OCR on 2x-upscaled regions around detected faces.
 
     Platform name captions are ~10 px high in 1080p and sit at the edge of a
-    participant tile, often over low-contrast video.  The full-frame pass
-    regularly misses them; an enlarged crop around each face catches them.
+    participant tile, often over low-contrast video.  These crops catch the
+    small labels that a full-frame pass misses.
     """
     H, W = frame.shape[:2]
     out: list[TextBox] = []
@@ -219,38 +149,6 @@ def analyze_video(
     face_samples: list[tuple[float, list[tuple[float, float, float, float, float]]]] = []
     text_masks: list[dict[str, Any]] = []
     region_masks: list[dict[str, Any]] = []
-    protected_code_boxes: list[dict[str, Any]] = []
-    _time_re = re.compile(r"^\d{1,2}:\d{2}(?:\s*[APap][Mm])?$")
-    _date_re = re.compile(r"^\d{1,2}[./]\d{1,2}[./]\d{2,4}$")
-
-    def auto_regions(boxes: list[TextBox], ws: float, we: float, sample_t: float) -> list[dict[str, Any]]:
-        """Whole-band masks for browser chrome and the Windows taskbar.
-
-        Public mode should not rely on OCR catching every tiny profile icon or
-        tab favicon.  When a desktop browser share or taskbar is detected, the
-        whole chrome/taskbar band is covered for this OCR window.  Code lives
-        below the browser chrome and above the taskbar, so it stays readable.
-        """
-        regs: list[dict[str, Any]] = []
-        top_urls = [b for b in boxes if b.x0 < 0.55 * w and b.cy < 0.105 * h and policy.is_url(b.text)]
-        if top_urls:
-            relevant = [b for b in boxes if b.cy < 0.105 * h]
-            bottom = int(np.ceil(max(b.y1 for b in relevant + top_urls))) + 8
-            bottom = max(bottom, int(np.ceil(max(b.y1 for b in top_urls))) + 8)
-            bottom = int(min(bottom, 0.125 * h))
-            if bottom >= 24:
-                regs.append({"start": ws, "end": we, "box": [0, 0, int(w), bottom], "kind": "browser_chrome", "sample_t": sample_t})
-        taskbar_hits = []
-        for b in boxes:
-            if b.cy < 0.93 * h:
-                continue
-            t = b.text.strip()
-            if _time_re.match(t) or _date_re.match(t) or t.lower() in {"search", "поиск", "eng", "рус", "рус"}:
-                taskbar_hits.append(b)
-        if taskbar_hits:
-            top = int(round(0.957 * h))
-            regs.append({"start": ws, "end": we, "box": [0, top, int(w), int(h)], "kind": "taskbar", "sample_t": sample_t})
-        return regs
     n_frames = 0
     n_face_dets = 0
     batch: list[tuple[float, Any, bool]] = []
@@ -305,29 +203,26 @@ def analyze_video(
                 flush_faces()
 
         if is_ocr_frame and ocr_engine is not None:
-            boxes = ocr_engine.read(frame)
-            probe_boxes = _caption_probe_boxes(ocr_engine, frame, ocr_faces) if ocr_faces else []
-            all_boxes = _dedupe_boxes(boxes + probe_boxes) if probe_boxes else boxes
-            protection = analyze_code(all_boxes)
-            cands = policy.candidates(all_boxes, protection, w, h)
-            if _needs_second_scale(cands, w, h, policy):
-                # 1.5x pass catches low-contrast/long document lines that the 1x
-                # detector drops.  Merge and re-evaluate code protection on the union.
-                up = cv2.resize(frame, None, fx=1.5, fy=1.5, interpolation=cv2.INTER_CUBIC)
-                boxes_hi = _rescale_boxes(ocr_engine.read(up), 1.5)
-                all_boxes = _dedupe_boxes(all_boxes + boxes_hi)
-                protection = analyze_code(all_boxes)
-                cands = policy.candidates(all_boxes, protection, w, h)
-            # Chat headers can have tiny initials avatars beside them that no
-            # full-frame scale catches; probe those headers specifically.
-            if any(_CHAT_HEADER_RE.search(c.text or "") for c in cands):
-                extra = _chat_avatar_probe_boxes(ocr_engine, frame, cands)
-                if extra:
-                    all_boxes = _dedupe_boxes(all_boxes + extra)
-                    protection = analyze_code(all_boxes)
-                    cands = policy.candidates(all_boxes, protection, w, h)
-            boxes = all_boxes
-            cands = policy.candidates(boxes, protection, w, h)
+            cands: list[Any] = []
+            top_limit = 0.12 * h
+            if ocr_faces:
+                # Full-frame OCR finds captions on camera-off tiles; zoomed
+                # probes around faces catch small labels at tile edges.  Only
+                # boxes that look like personal names survive the policy
+                # filter, and a full-frame caption must sit below some face so
+                # page headers above the participant grid are not masked.
+                raw_boxes = ocr_engine.read(frame)
+                cands.extend(policy.url_candidates([b for b in raw_boxes if b.cy < top_limit], w, h))
+                face_centres_y = [(fy0 + fy1) * 0.5 for (_fx0, fy0, _fx1, fy1, _s) in ocr_faces]
+                boxes = [b for b in raw_boxes if any(b.cy > fcy for fcy in face_centres_y)]
+                probe_boxes = _caption_probe_boxes(ocr_engine, frame, ocr_faces)
+                all_boxes = _dedupe_boxes(boxes + probe_boxes) if probe_boxes else boxes
+                cands.extend(policy.candidates(all_boxes, w, h))
+            else:
+                # No faces: only scan the top browser strip for a visible URL.
+                top_h = max(24, int(round(top_limit)))
+                strip_boxes = ocr_engine.read(frame[:top_h])
+                cands.extend(policy.url_candidates(strip_boxes, w, h))
             if cfg["text"].get("add_half_window", True):
                 ws = max(0.0, t - half_window)
                 we = min(clip_duration, t + half_window)
@@ -340,11 +235,6 @@ def analyze_video(
                 d = c.to_dict()
                 d.update({"start": round(ws, 3), "end": round(we, 3), "sample_t": round(t, 3)})
                 text_masks.append(d)
-            for reg in auto_regions(boxes, round(ws, 3), round(we, 3), round(t, 3)):
-                region_masks.append(reg)
-            for i in protection.protected:
-                b = boxes[i]
-                protected_code_boxes.append({"t": round(t, 3), "box": [round(b.x0), round(b.y0), round(b.x1), round(b.y1)]})
         if progress and time.time() - last_log > 5.0:
             done = (t / max(clip_duration, 1e-6)) * 100
             print(f"[analyze] {done:5.1f}%  t={t:7.1f}s  faces={n_face_dets}  text_masks={len(text_masks)}", flush=True)
@@ -400,7 +290,7 @@ def analyze_video(
         "face_tracks": face_tracks,
         "text_masks": clipped,
         "region_masks": r_clipped,
-        "protected_code_samples": protected_code_boxes[:2000],
+        "protected_code_samples": [],
         "stats": {
             "frames_sampled": n_frames,
             "face_detections": n_face_dets,

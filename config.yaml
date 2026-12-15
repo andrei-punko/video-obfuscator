@@ -61,6 +61,11 @@ faces:
   pixelate_block_px: 32
 
 text:
+  # OCR runs on the frame and around detected faces, but only captions that
+  # look like a first name / surname below a face are masked (this includes
+  # camera-off tiles), plus URL/domain text in the top browser strip.
+  # Everything else on screen (task statements, code, documents, chats) is
+  # left alone.  Initials ("И. П.", "IP") stay visible.
   enabled: true
   min_conf: 0.45
   # Padding around OCR boxes, as fraction of box height and at least min_pad_px.
@@ -69,86 +74,82 @@ text:
   max_pad_px: 10
   add_half_window: true
   fill_color_rgb: [43, 46, 54]
-  # Words that are pure UI chrome and carry no personal information.
-  # They may stay visible; everything else outside code is masked in public mode.
-  allowlist:
-    - meeting
-    - view
-    - chat
-    - mute
-    - unmute
-    - stop
-    - video
-    - start
-    - participants
-    - share
-    - screen
-    - record
-    - reactions
-    - apps
-    - leave
-    - more
-    - audio
-    - react
-    - everyone
-    - поиск
-    - search
-    - участники
-    - чат
-    - экран
+  # Captions matching these words (case-insensitive) are not treated as names.
+  stopwords:
+    - вы
+    - ты
+    - я
+    - мы
+    - он
+    - она
+    - они
+    - это
     - камера
     - микрофон
+    - говорит
+    - говорящий
+    - экран
+    - чат
+    - участники
+    - участник
     - выйти
     - реакции
     - запись
-    - приложения
     - ещё
     - еще
-    - говорить
     - вкл
     - выкл
-    - интервью
-    - java
-    - python
-    - javascript
-    - typescript
-    - kotlin
-    - scala
-    - ruby
-    - php
-    - go
-    - rust
-    - swift
-    - c++
-    - c#
-    - sql
-    - new messages
-    - type message here
-    - type message here...
-    - who can see your messages?
-    - stop video
-    - start video
-    - share screen
-    - stop sharing
-    - "to:"
-    - eng
-    - записи
+    - задача
+    - условие
+    - пример
+    - решение
+    - ответ
+    - вход
+    - выход
+    - примечание
+    - описание
     - настройки
     - свернуть
     - развернуть
     - закрыть
-    - микрофон
-    - наушники
-    - громкость
-  # Regexes for harmless standalone values (clock, date, counters).
-  skip_regexes:
-    - '^\d{1,2}:\d{2}(\s*[APap][Mm])?$'
-    - '^\d{1,2}[./]\d{1,2}[./]\d{2,4}$'
-    - '^\d{1,3}$'
-    - '^.$'
-    - '^[xX×+•·:;.,|^~_\-–—=()\[\]{}<>/%]+$'
-  # Strings matching these are sensitive even if they look code-like.
-  url_regex: '(?:https?://|www\.|[\w.-]+\.(?:ru|com|org|net|io|team|dev)/)\S*'
+    - поиск
+    - интервью
+    - вопрос
+    - ответы
+    - you
+    - camera
+    - microphone
+    - mic
+    - speaking
+    - screen
+    - chat
+    - participants
+    - participant
+    - leave
+    - reactions
+    - record
+    - mute
+    - unmute
+    - video
+    - search
+    - settings
+    - more
+    - stop
+    - start
+    - share
+    - task
+    - problem
+    - example
+    - solution
+    - answer
+    - input
+    - output
+    - note
+    - description
+    - meeting
+    - everyone
+  # URL/domain-like strings in the top browser strip are masked as address bar.
+  url_regex: '(?:https?://|www\.|[\w.-]+\.(?:ru|com|org|net|io|team|dev|me|by|kz|ua|su|info|app|ai|co)(?:/|\b)|[\w.-]+\.[A-Za-z]{2,}/)\S*'
 
 encoding:
   # nvenc (RTX 3060) or qsv (Intel Arc A310) or x264 (CPU fallback)

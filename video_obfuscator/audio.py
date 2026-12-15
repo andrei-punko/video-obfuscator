@@ -44,6 +44,8 @@ def audio_mode(cfg: dict[str, Any], override: str | None = None) -> str:
         return "yt"
     if m in {"copy", "passthrough"}:
         return "copy"
+    if m == "skip":
+        return "skip"
     raise ValueError(f"Unknown audio mode: {m}")
 
 
