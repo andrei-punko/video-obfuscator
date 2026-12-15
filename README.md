@@ -1,45 +1,47 @@
 # video-obfuscator
 
-Локальный анонимайзер видеозаписей интервью для публикации. Программа закрывает лица крупной пиксельной мозаикой внутри непрозрачных «капсул» (живые лица) и дисков (статичные портреты), маскирует весь текст вне защищённых строк кода (включая фото/аватары, подписи участников, чаты, документы и браузерный интерфейс), но оставляет читаемым демонстрируемый исходный код. Результат рендерится одним проходом в H.264 и проходит автоматический аудит.
+English | [Русский](README.ru.md)
 
-> Это не гарантия анонимности. Перед публикацией готовое видео обязательно нужно просмотреть человеку.
+A local video anonymizer for interview recordings. It covers faces with a coarse pixel mosaic inside opaque capsules (live faces) and discs (static portraits), masks all text outside protected code lines (including photos/avatars, participant labels, chats, documents, and browser UI), while keeping the demonstrated source code readable. The result is rendered in a single H.264 pass and verified by automated auditing.
 
-## Что делает проект
+> This is not a guarantee of anonymity. Always review the finished video manually before publishing.
 
-- **Режим public mode (по умолчанию):** маскируется каждый OCR-бокс с текстом, который не относится к защищённому коду и не входит в небольшой allowlist безобидных подписей интерфейса. URL маскируются всегда.
-- **Лица:** **все** обнаруженные лица — и живые в веб-камерах, и статичные портреты/фото-аватары — по умолчанию закрываются крупной **пиксельной мозаикой** (`faces.mask_style: pixelate`), а не сплошной заливкой. Живые лица закрываются капсулой, статичные портреты — диском на весь аватар; мозаика строится из самого изображения и обрезается по форме маски. Лица трекаются и стабилизируются между сэмплами, маска расширяется по настройкам `faces`.
-- **Защита кода:** эвристики по OCR-боксам распознают строки кода, блоки с нумерацией строк, аннотации (`@Service`, `@RequiredArgsConstructor`), комментарии и закрывающие скобки; такие строки не маскируются.
-- **Браузер и панель задач:** при обнаружении адресной строки/вкладок вверху или часов/дат/поиска внизу кадра вся соответствующая полоса (chrome браузера или taskbar) закрывается целиком на время окна OCR.
-- **Ревью и ручные правки:** команда `preview` строит листы «оригинал | маска», а `mask-region` и `allow-box` позволяют вручную добавить или снять маску в плане.
-- **Аудио для YouTube:** режим `encoding.audio: yt` (по умолчанию) выполняет двухпроходную нормализацию громкости (`loudnorm` к −14 LUFS / −1.5 dBTP) и кодирует AAC-LC 48 кГц стерео с целевым битрейтом 384k; `--audio copy` оставляет исходную дорожку без изменений.
-- **Кодирование:** один проход перекодирования через ffmpeg: `nvenc` (NVIDIA), `qsv` (Intel Quick Sync) или `x264` (CPU).
-- **Аудит:** отдельная команда `audit` (не запускается автоматически из `render`/`run`/`batch`) — независимый скан готового файла на оставшиеся лица и проверка громкости; отчёт сохраняется в `work/audits/`. Сама проверка громкости после сборки звука выполняется в `render` автоматически.
+## What the project does
 
-## Требования
+- **Public mode (default):** every OCR text box that is not protected code and is not part of a small allowlist of harmless UI labels is masked. URLs are always masked.
+- **Faces:** **all** detected faces — both live webcam faces and static portraits/profile photos — are covered by default with a coarse **pixel mosaic** (`faces.mask_style: pixelate`) rather than a solid fill. Live faces use a capsule; static portraits use a disc covering the whole avatar; the mosaic is built from the underlying image and clipped to the mask shape. Faces are tracked and stabilised between samples, and each mask is expanded according to the `faces` settings.
+- **Code protection:** OCR-box heuristics recognise code lines, numbered line blocks (gutter), annotations (`@Service`, `@RequiredArgsConstructor`), comments, and closing braces; such lines are not masked.
+- **Browser and taskbar:** when an address bar/tabs are detected at the top or a clock/date/search box at the bottom of the frame, the whole corresponding strip (browser chrome or taskbar) is covered for the OCR window.
+- **Review and manual edits:** `preview` builds "original | mask" contact sheets, and `mask-region` / `allow-box` add or remove masks in the plan by hand.
+- **YouTube audio:** `encoding.audio: yt` (default) performs two-pass loudness normalisation (`loudnorm` to −14 LUFS / −1.5 dBTP) and encodes AAC-LC 48 kHz stereo at a 384k target bitrate; `--audio copy` leaves the original track untouched.
+- **Encoding:** a single ffmpeg transcode pass: `nvenc` (NVIDIA), `qsv` (Intel Quick Sync), or `x264` (CPU).
+- **Audit:** a separate `audit` command (not run automatically by `render`/`run`/`batch`) independently scans the finished file for remaining faces and checks loudness; the report is saved in `work/audits/`. The final loudness check itself runs automatically inside `render`.
 
-- Windows 10/11 x64. Команды ниже — для PowerShell.
-- **Python 3.12** (ставится в виртуальное окружение `.venv`).
-- **ffmpeg и ffprobe в `PATH`** — сборка с `libx264`, а для аппаратного кодирования также с NVENC и/или QSV.
-- **NVIDIA GPU и актуальный драйвер NVIDIA** для PyTorch CUDA и ONNX Runtime GPU (проверено на RTX 3060 12 ГБ). Ориентир по видеопамяти — около 6 ГБ VRAM, но это не измеренный бенчмарк и не гарантия для любых разрешений и настроек. Без NVIDIA проект технически запустится на CPU (`--encoder x264`, OCR/детекторы на CPU), но это будет очень медленно.
-- **Опционально:** Intel GPU с драйвером и поддержкой Quick Sync (в наших тестах — Intel Arc A310) для энкодера `qsv`. **Intel GPU не обязателен:** проект не завязан на него, по умолчанию видео кодируется через NVENC на NVIDIA; без Intel всё работает так же, просто недоступен вариант `--encoder qsv` (и параллельный рендер на втором энкодере).
-- **Опционально:** Git, если проект клонируется или обновляется через git.
-- Веса моделей **не входят в репозиторий** и скачиваются скриптом `scripts/download_models.py`.
-- Для тестов используется `pytest` (входит в `requirements.txt`); тесты не требуют сети, GPU, ffmpeg и файлов моделей.
+## Requirements
 
-## Установка
+- Windows 10/11 x64. The commands below are for PowerShell.
+- **Python 3.12** (installed into the `.venv` virtual environment).
+- **ffmpeg and ffprobe in `PATH`** — a build with `libx264` and, for hardware encoding, NVENC and/or QSV.
+- **NVIDIA GPU and current NVIDIA driver** for PyTorch CUDA and ONNX Runtime GPU (tested on an RTX 3060 12 GB). As a rough reference, expect about 6 GB of VRAM, but that is not a measured benchmark and not a guarantee for every resolution or setting. Without NVIDIA the project can technically run on CPU (`--encoder x264`, OCR/detectors on CPU), but it will be very slow.
+- **Optional:** an Intel GPU with a driver supporting Quick Sync (Intel Arc A310 in our tests) for the `qsv` encoder. **An Intel GPU is not required:** the project does not depend on it; by default video is encoded via NVENC on NVIDIA, and everything works the same without Intel — only `--encoder qsv` (and parallel rendering on a second encoder) becomes unavailable.
+- **Optional:** Git, if the project is cloned or updated via git.
+- Model weights are **not included in the repository** and are downloaded by `scripts/download_models.py`.
+- Tests use `pytest` (included in `requirements.txt`); tests do not require network, GPU, ffmpeg, or model files.
 
-### 1. Системные компоненты
+## Installation
 
-Откройте PowerShell и установите Python 3.12 и ffmpeg (полная сборка Gyan.FFmpeg содержит NVENC, QSV и libx264):
+### 1. System components
+
+Open PowerShell and install Python 3.12 and ffmpeg (the Gyan.FFmpeg full build includes NVENC, QSV, and libx264):
 
 ```powershell
 winget install -e --id Python.Python.3.12
 winget install -e --id Gyan.FFmpeg
-# опционально, если нужен git
+# optional, if you need git
 winget install -e --id Git.Git
 ```
 
-После установки **закройте и заново откройте терминал**, чтобы обновился `PATH`, и проверьте:
+After installation, **close and reopen the terminal** so `PATH` is refreshed, then verify:
 
 ```powershell
 py -3.12 --version
@@ -47,18 +49,18 @@ ffmpeg -version
 ffmpeg -hide_banner -encoders | findstr /I "nvenc qsv libx264"
 ```
 
-В списке энкодеров должны быть `h264_nvenc` (NVIDIA), `h264_qsv` (Intel) и `libx264`.
+The encoder list should include `h264_nvenc` (NVIDIA), `h264_qsv` (Intel), and `libx264`.
 
-Драйверы GPU:
+GPU drivers:
 
-- **NVIDIA:** актуальный драйвер GeForce/Studio с сайта NVIDIA или через Windows Update. Проверить карту и драйвер: `nvidia-smi`.
-- **Intel (только для QSV, опционально):** актуальный драйвер Intel Arc Graphics. Если QSV не нужен, устанавливать его не обязательно.
+- **NVIDIA:** current GeForce/Studio driver from the NVIDIA website or via Windows Update. Check the card and driver: `nvidia-smi`.
+- **Intel (QSV only, optional):** current Intel Arc Graphics driver. If you do not need QSV, installing it is optional.
 
-Если `winget` недоступен: Python 3.12 скачайте с [python.org](https://www.python.org/downloads/windows/), ffmpeg — сборку с [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) (вариант full) или [BtbN](https://github.com/BtbN/FFmpeg-Builds/releases), распакуйте, например, в `C:\ffmpeg` и добавьте `C:\ffmpeg\bin` в переменную среды `PATH`.
+If `winget` is unavailable: download Python 3.12 from [python.org](https://www.python.org/downloads/windows/) and ffmpeg from [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) (full build) or [BtbN](https://github.com/BtbN/FFmpeg-Builds/releases), unpack it, for example, to `C:\ffmpeg`, and add `C:\ffmpeg\bin` to the `PATH` environment variable.
 
-### 2. Виртуальное окружение Python
+### 2. Python virtual environment
 
-Из корня проекта:
+From the project root:
 
 ```powershell
 py -3.12 -m venv .venv
@@ -66,409 +68,427 @@ py -3.12 -m venv .venv
 python -m pip install --upgrade pip
 ```
 
-Если PowerShell запрещает запуск `Activate.ps1`, можно либо разрешить скрипты для текущего окна:
+If PowerShell blocks `Activate.ps1`, either allow scripts for the current window:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
 .venv\Scripts\Activate.ps1
 ```
 
-либо вообще не активировать окружение, а вызывать `.venv\Scripts\python.exe` напрямую — все примеры команд в этом README так и сделаны.
+or skip activation entirely and call `.venv\Scripts\python.exe` directly — all command examples in this README use that form.
 
-### 3. Зависимости Python
+### 3. Python dependencies
 
-Сначала установите CUDA-сборку PyTorch (её нет на обычном PyPI), затем остальные зависимости:
+First install the CUDA build of PyTorch (it is not on regular PyPI), then the remaining dependencies:
 
 ```powershell
 pip install torch==2.14.1+cu130 torchvision==0.29.1+cu130 --index-url https://download.pytorch.org/whl/cu130
 pip install -r requirements.txt
 ```
 
-`requirements.txt` содержит те же версии torch/torchvision, поэтому второй командой они не переустанавливаются; остальные пакеты (`ultralytics`, `rapidocr`, `onnxruntime-gpu`, `opencv-python` и др.) ставятся в `.venv`.
+`requirements.txt` pins the same torch/torchvision versions, so the second command does not reinstall them; the other packages (`ultralytics`, `rapidocr`, `onnxruntime-gpu`, `opencv-python`, etc.) are installed into `.venv`.
 
-Проверьте, что PyTorch видит GPU:
+Verify that PyTorch sees the GPU:
 
 ```powershell
 python -c "import torch; print(torch.__version__, torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU')"
 ```
 
-Ожидается `2.14.1+cu130 True <имя вашей NVIDIA GPU>`. Если вышло `False`, обновите драйвер NVIDIA и проверьте, что установлена именно CUDA-сборка torch, а не версия с PyPI.
+Expected output: `2.14.1+cu130 True <your NVIDIA GPU name>`. If it prints `False`, update the NVIDIA driver and check that the CUDA build of torch is installed rather than the PyPI version.
 
-### 4. Модели
+### 4. Models
 
 ```powershell
 .venv\Scripts\python.exe scripts\download_models.py
 ```
 
-Что делает скрипт загрузки моделей:
+What the model download script does:
 
-- скачивает `yolov8m-face-lindevs.pt` из релизов `lindevs/yolov8-face` в `models/` (потоково, с проверкой размера и формата файла, печатает размер и SHA-256); при повторном запуске существующий корректный файл не перекачивается;
-- опционально `--face-model s` загружает `yolov8s-face-lindevs.pt`; `--skip-ocr` пропускает прогрев OCR;
-- инициализирует `OcrEngine`, чтобы RapidOCR скачал и прогрел модели PP-OCRv5 (детектор + признание с поддержкой кириллицы). Если прогрев OCR не удался, скрипт выводит предупреждение, но завершается успешно: RapidOCR повторит загрузку при первом использовании. Сами модели RapidOCR хранятся в кэше RapidOCR, а не в репозитории.
+- downloads `yolov8m-face-lindevs.pt` from `lindevs/yolov8-face` releases into `models/` (streamed, with file size and format validation, printing size and SHA-256); on a repeated run, a valid existing file is not downloaded again;
+- optionally `--face-model s` downloads `yolov8s-face-lindevs.pt`; `--skip-ocr` skips the OCR warm-up;
+- initialises `OcrEngine` so that RapidOCR downloads and warms up the PP-OCRv5 models (detector + Cyrillic-capable recognition). If OCR warm-up fails, the script prints a warning but exits successfully: RapidOCR will retry the download on first use. The RapidOCR models themselves live in the RapidOCR cache, not in the repository.
 
-### 5. Проверка установки
+### 5. Verify the installation
 
 ```powershell
 .venv\Scripts\python.exe -m pytest -q
 .venv\Scripts\python.exe -m video_obfuscator --help
 ```
 
-Тесты должны пройти (66 тестов), а справка — показать список подкоманд. После этого можно переходить к разделу «Быстрый старт».
+The tests should pass (66 tests), and `--help` should list the subcommands. Then continue to the Quick start section.
 
-## Быстрый старт
+## Quick start
 
-### Откуда берутся видео и куда пишутся результаты
+### Where videos come from and where results go
 
-По умолчанию (см. `config.yaml`) каталоги относительно корня проекта:
+By default (see `config.yaml`) the directories are relative to the project root:
 
-| Назначение | Ключ в конфиге | По умолчанию | Переменная окружения |
+| Purpose | Config key | Default | Environment variable |
 |---|---|---|---|
-| Исходные видео | `paths.input_dir` | `input/` | `VO_INPUT_DIR` |
-| Готовые видео | `paths.output_dir` | `output/` | `VO_OUTPUT_DIR` |
-| Планы, превью, аудиты | `paths.work_dir` | `work/` | `VO_WORK_DIR` |
-| Веса моделей | `paths.models_dir` | `models/` | `VO_MODELS_DIR` |
+| Source videos | `paths.input_dir` | `input/` | `VO_INPUT_DIR` |
+| Finished videos | `paths.output_dir` | `output/` | `VO_OUTPUT_DIR` |
+| Plans, previews, audits | `paths.work_dir` | `work/` | `VO_WORK_DIR` |
+| Model weights | `paths.models_dir` | `models/` | `VO_MODELS_DIR` |
 
-Варианты настройки:
+Configuration options:
 
-1. Положить видео в `input/` (каталог игнорируется git).
-2. Создать локальный `config.local.yaml` (игнорируется git), который глубоко сливается с `config.yaml`:
+1. Put videos into `input/` (the directory is ignored by git).
+2. Create a local `config.local.yaml` (ignored by git) that is deep-merged with `config.yaml`:
 
    ```yaml
    paths:
      input_dir: "D:/Videos/Interviews"
    ```
 
-3. Задать переменные окружения `VO_INPUT_DIR`, `VO_OUTPUT_DIR`, `VO_WORK_DIR`, `VO_MODELS_DIR` — они имеют наивысший приоритет.
+3. Set the environment variables `VO_INPUT_DIR`, `VO_OUTPUT_DIR`, `VO_WORK_DIR`, `VO_MODELS_DIR` — they have the highest priority.
 
-Глобальный флаг `--config PATH` указывается **до** имени подкоманды, например `python -m video_obfuscator --config my.yaml inventory`. Явно указанный конфиг заменяет `config.yaml` и **не** сливается с `config.local.yaml` (недостающие ключи берутся из встроенных значений по умолчанию).
+The global `--config PATH` flag is specified **before** the subcommand name, for example `python -m video_obfuscator --config my.yaml inventory`. An explicitly provided config replaces `config.yaml` and is **not** merged with `config.local.yaml` (missing keys fall back to built-in defaults).
 
-В `input/` обрабатываются видеофайлы верхнего уровня с расширениями `.mp4`, `.mkv`, `.mov`, `.m4v`, `.avi`, `.webm` (без рекурсии).
+`input/` processes top-level video files with `.mp4`, `.mkv`, `.mov`, `.m4v`, `.avi`, `.webm` extensions (non-recursive).
 
-### Основные команды
+### Basic commands
 
 ```powershell
-# 1. Список видео и метаданные (work/inventory.json)
+# 1. Video list and metadata (work/inventory.json)
 .venv\Scripts\python.exe -m video_obfuscator inventory
 
-# 2. Анализ фрагмента исходного видео: с 60-й секунды, длительностью 30 секунд
+# 2. Analyse a fragment of the source video: starting at 60 s, 30 s long
 .venv\Scripts\python.exe -m video_obfuscator analyze "video.mp4" --start 60 --duration 30
 # -> work/plans/video__60s_30s.json
 
-# 3. Листы ревью «оригинал | маска» (work/reviews/video__60s_30s/sheet_*.jpg)
+# 3. "Original | mask" review sheets (work/reviews/video__60s_30s/sheet_*.jpg)
 .venv\Scripts\python.exe -m video_obfuscator preview "work/plans/video__60s_30s.json"
 
-# 4. Рендер по плану (по умолчанию audio=yt, encoder из конфига)
+# 4. Render from the plan (audio=yt and the config encoder by default)
 .venv\Scripts\python.exe -m video_obfuscator render "work/plans/video__60s_30s.json"
 # -> output/video__60s_30s_anonymized.mp4
-# Архивная версия с исходным звуком без нормализации:
+# Archive version with the original audio, without normalisation:
 # .venv\Scripts\python.exe -m video_obfuscator render "work/plans/video__60s_30s.json" --audio copy --out "output/video__60s_30s_archive.mp4"
 
-# 5. Аудит готового файла (по пути или по имени в output/)
-# Это отдельный шаг: render/run/batch аудит лиц сами не вызывают.
+# 5. Audit the finished file (by path or by name in output/)
+# This is a separate step: render/run/batch do not run the face audit themselves.
 .venv\Scripts\python.exe -m video_obfuscator audit "output/video__60s_30s_anonymized.mp4" --fps 1
 
-# 6. Анализ + рендер одного видео или фрагмента одной командой
+# 6. Analyse + render a single video or fragment in one command
 .venv\Scripts\python.exe -m video_obfuscator run "video.mp4"
 .venv\Scripts\python.exe -m video_obfuscator run "video.mp4" --start 60 --duration 30 --encoder x264
 ```
 
-`TARGET` в `analyze`, `run` и в командах, принимающих план, — это путь к файлу, имя файла в `input_dir`, stem или однозначная подстрока имени.
+`TARGET` in `analyze`, `run`, and commands that accept a plan is a file path, a file name in `input_dir`, a stem, or an unambiguous substring of the name.
 
-Имя плана и выходного файла строится из stem и параметров клипа: без обрезки — `<stem>`; при `--start 60 --duration 30` — `<stem>__60s_30s`; при только `--start` — `<stem>__from_60s`. Целые секунды пишутся без дробной части, дробные — с точностью до сотых (`__60.5s_30s`), поэтому разные диапазоны не перезаписывают друг друга. Выходное видео по умолчанию: `output/<имя_клипа>_anonymized.mp4`. Планы лежат в `work/plans/<имя_клипа>.json`.
+The plan and output file names are built from the stem and clip parameters: no trimming — `<stem>`; with `--start 60 --duration 30` — `<stem>__60s_30s`; with `--start` only — `<stem>__from_60s`. Whole seconds are written without a fractional part, fractional seconds to two decimal places (`__60.5s_30s`), so different ranges do not overwrite each other. The default output video is `output/<clip_name>_anonymized.mp4`. Plans live in `work/plans/<clip_name>.json`.
 
-Полный список опций:
+Complete list of options:
 
-| Команда | Опции |
+| Command | Options |
 |---|---|
 | `inventory` | `[--input-dir DIR]` |
-| `analyze [TARGET]` | `TARGET` по умолчанию `all`; `--only a,b` (фильтр подстрок при `all`), `--start`, `--duration`, `--face-fps`, `--ocr-fps`, `--no-text`, `--out-plan PATH` |
-| `preview PLAN` | `--interval` (по умолчанию 30 с), `--cols` (3), `--max-sheets N`, `--start`, `--duration` |
+| `analyze [TARGET]` | `TARGET` defaults to `all`; `--only a,b` (substring filter with `all`), `--start`, `--duration`, `--face-fps`, `--ocr-fps`, `--no-text`, `--out-plan PATH` |
+| `preview PLAN` | `--interval` (default 30 s), `--cols` (3), `--max-sheets N`, `--start`, `--duration` |
 | `render PLAN` | `--out PATH`, `--encoder nvenc\|qsv\|x264`, `--audio yt\|copy`, `--max-frames N`, `--preview`, `--review-interval` (30), `--start`, `--duration` |
 | `run TARGET` | `--out PATH`, `--encoder nvenc\|qsv\|x264`, `--audio yt\|copy`, `--out-plan PATH`, `--reanalyze`, `--preview`, `--review-interval`, `--max-frames N`, `--start`, `--duration`, `--face-fps`, `--ocr-fps`, `--no-text` |
-| `audit OUTPUT` | `--fps` (1.0), `--conf` (0.20), `--start`, `--duration`, `--audio yt\|copy\|skip` (по умолчанию из конфига), `--plan PATH`, `--plan-offset SEC` |
-| `mask-region PLAN` | `--box x0,y0,x1,y1` (обязателен), `--from`, `--to`, `--label`, `--start`, `--duration` |
-| `allow-box PLAN` | `--box x0,y0,x1,y1` (обязателен), `--from`, `--to`, `--start`, `--duration` |
+| `audit OUTPUT` | `--fps` (1.0), `--conf` (0.20), `--start`, `--duration`, `--audio yt\|copy\|skip` (from config by default), `--plan PATH`, `--plan-offset SEC` |
+| `mask-region PLAN` | `--box x0,y0,x1,y1` (required), `--from`, `--to`, `--label`, `--start`, `--duration` |
+| `allow-box PLAN` | `--box x0,y0,x1,y1` (required), `--from`, `--to`, `--start`, `--duration` |
 | `batch` | `--only a,b`, `--limit N`, `--force`, `--analyze-only`, `--preview`, `--encoder`, `--audio`, `--face-fps`, `--ocr-fps` |
 
-Пояснения к аргументам:
+Argument notes:
 
-- `analyze`/`run`: `--start` и `--duration` задаются в **секундах исходного видео** и вырезают клип для анализа и рендера. `--no-text` отключает OCR и текстовые/полосные маски (лица маскируются). `--reanalyze` в `run` пересобирает план, иначе существующий план переиспользуется.
-- `run` без `--reanalyze` берёт готовый план, если он уже есть; `--out-plan PATH` задаёт другое место для плана. `--preview` дополнительно строит листы ревью после рендера. Аудит лиц `run` не запускает — после него нужно отдельно выполнить `audit` (громкость готового файла при этом проверяется внутри `render` автоматически).
-- `render PLAN`: если `PLAN` — путь к JSON-плану, то `--start`/`--duration` вырезают поддиапазон **внутри клипа плана** (секунды относительно начала плана), маски и звук сдвигаются соответственно, а имя выходного файла и листы ревью считаются от этого поддиапазона. Если `PLAN` — имя видео, `--start`/`--duration` только помогают найти уже существующий план этого клипа и повторно не обрезают его. `--preview` строит листы ревью с шагом `--review-interval`. `--max-frames N` ограничивает число кадров (удобно для короткой проверки).
-- `preview`: для пути к JSON-плану `--start`/`--duration` задают поддиапазон внутри клипа плана; для имени видео — только ищут план. Интервал между кадрами задаёт `--interval`, количество строк на лист — `--cols`, ограничение числа листов — `--max-sheets`.
-- `audit`: путь к готовому файлу или его имя в `output_dir`. `--fps` — частота независимой проверки лиц, `--conf` — порог уверенности детектора, `--start`/`--duration` — диапазон от начала готового файла. `--audio yt` проверяет громкость по целям нормализации, `--audio copy` только измеряет её для архивной версии, `--audio skip` пропускает аудио-проверку; по умолчанию берётся `encoding.audio` из конфига. Если рядом есть план (`work/plans/<stem>.json` для файла `<stem>_anonymized.mp4`), он подключается автоматически: детекции, центр которых лежит внутри запланированной маски лица, считаются артефактами маски и не приводят к провалу (детектор иногда срабатывает на тёмную капсулу и панель инструментов). Всё вне запланированных масок по-прежнему считается находкой. Для рендера поддиапазона из большего плана укажите `--plan PATH --plan-offset SEC` (сдвиг от начала готового файла к времени плана). Код возврата 1, если найдены лица вне масок или аудит не пройден.
-- `mask-region` и `allow-box`: `--from` и `--to` — **секунды относительно начала клипа плана**, а не исходного видео; `--to` по умолчанию равен длительности клипа. `--box x0,y0,x1,y1` — координаты в пикселях исходного кадра **или** доли от 0 до 1 по ширине/высоте (например, `0.72,0.12,0.98,0.55`). Если вместо пути к плану передано имя видео, `--start`/`--duration` помогают найти нужный план.
-- Длинные команды (анализ/рендер полного видео или `batch`) удобно запускать отсоединёнными от терминала: `.venv\Scripts\python.exe scripts\run_detached.py --log work\logs\batch.log -- batch --only interview`. Скрипт сразу печатает PID и путь к логу, а процесс продолжает работать после закрытия терминала; на Windows используется `DETACHED_PROCESS`, на POSIX — новая сессия. Прогресс смотрите в логе, готовность плана — по появлению `work/plans/<имя>.json`.
-- `batch`: обрабатывает все видео из `input_dir` по порядку имён. `--only` — фильтр по подстрокам имён через запятую, `--limit N` — первые N видео. Существующие выходные файлы пропускаются, если не указан `--force`; существующие планы переиспользуются, при `--force` пересобираются. `--analyze-only` только анализирует. `--face-fps`/`--ocr-fps` переопределяют частоту сэмплирования для ускорения пакета (например, `--ocr-fps 0.5`); `--encoder` и `--audio` действуют на все файлы. Итоговая сводка — `work/batch_last.json`. Аудит лиц `batch` не запускает: после пакета готовые файлы нужно проверить отдельными вызовами `audit` (громкость каждого файла проверяется внутри рендера).
+- `analyze`/`run`: `--start` and `--duration` are specified in **seconds of the source video** and cut the clip for analysis and rendering. `--no-text` disables OCR and text/strip masks (faces are still masked). `--reanalyze` in `run` rebuilds the plan; otherwise an existing plan is reused.
+- `run` without `--reanalyze` uses an existing plan if one is present; `--out-plan PATH` sets a different location for the plan. `--preview` additionally builds review sheets after rendering. `run` does not run the face audit — run `audit` separately afterwards (the finished file's loudness is still checked automatically inside `render`).
+- `render PLAN`: if `PLAN` is a path to a JSON plan, `--start`/`--duration` cut a sub-range **inside the plan clip** (seconds relative to the plan start), masks and audio are shifted accordingly, and the output file name and review sheets are derived from that sub-range. If `PLAN` is a video name, `--start`/`--duration` only help locate an existing plan for that clip and do not trim it again. `--preview` builds review sheets at `--review-interval` spacing. `--max-frames N` limits the number of frames (handy for a quick check).
+- `preview`: for a JSON plan path, `--start`/`--duration` set a sub-range inside the plan clip; for a video name they only locate the plan. `--interval` sets the spacing between frames, `--cols` the number of columns per sheet, and `--max-sheets` caps the number of sheets.
+- `audit`: path to a finished file or its name in `output_dir`. `--fps` is the frequency of the independent face check, `--conf` the detector confidence threshold, `--start`/`--duration` the range from the start of the finished file. `--audio yt` checks loudness against the normalisation targets, `--audio copy` only measures it for an archive version, `--audio skip` skips the audio check; by default `encoding.audio` from the config is used. If a matching plan exists (`work/plans/<stem>.json` for `<stem>_anonymized.mp4`), it is loaded automatically: detections whose centre lies inside a planned face mask are treated as mask artefacts and do not fail the audit (the detector sometimes fires on the dark capsule and toolbar). Anything outside the planned masks is still a finding. For a render of a sub-range from a larger plan, pass `--plan PATH --plan-offset SEC` (the shift from the start of the finished file to the plan timeline). Exit code 1 if faces outside masks are found or the audit fails.
+- `mask-region` and `allow-box`: `--from` and `--to` are **seconds relative to the start of the plan clip**, not the source video; `--to` defaults to the clip duration. `--box x0,y0,x1,y1` are coordinates in source-frame pixels **or** fractions from 0 to 1 of width/height (for example, `0.72,0.12,0.98,0.55`). If a video name is passed instead of a plan path, `--start`/`--duration` help locate the right plan.
+- Long commands (full-video analysis/render or `batch`) are convenient to run detached from the terminal: `.venv\Scripts\python.exe scripts\run_detached.py --log work\logs\batch.log -- batch --only interview`. The script immediately prints the PID and the log path, and the process keeps running after the terminal is closed; on Windows it uses `DETACHED_PROCESS`, on POSIX a new session. Watch progress in the log; a plan is ready when `work/plans/<name>.json` appears.
+- `batch`: processes all videos in `input_dir` in name order. `--only` is a comma-separated substring filter, `--limit N` takes the first N videos. Existing output files are skipped unless `--force` is given; existing plans are reused and rebuilt with `--force`. `--analyze-only` only analyses. `--face-fps`/`--ocr-fps` override the sampling rate to speed up a batch (for example, `--ocr-fps 0.5`); `--encoder` and `--audio` apply to all files. The final summary is `work/batch_last.json`. `batch` does not run the face audit: after a batch, check the finished files with separate `audit` calls (the loudness of every file is checked inside rendering).
 
-### Ревью и ручные правки
+### Review and manual edits
 
-1. Проанализируйте клип и постройте превью:
+1. Analyse the clip and build previews:
 
    ```powershell
    .venv\Scripts\python.exe -m video_obfuscator analyze "video.mp4" --start 60 --duration 30
    .venv\Scripts\python.exe -m video_obfuscator preview "work/plans/video__60s_30s.json"
    ```
 
-2. Просмотрите `work/reviews/video__60s_30s/sheet_*.jpg`: на каждом кадре слева оригинал, справа кадр с наложенными масками. В плане также сохраняются `protected_code_samples` и `text_masks` с распознанным текстом.
+2. Review `work/reviews/video__60s_30s/sheet_*.jpg`: on each frame the original is on the left and the masked frame on the right. The plan also stores `protected_code_samples` and `text_masks` with recognised text.
 
-3. Добавьте маску на область, которую автоматика не поймала (чат, панель с персональными данными, чувствительный фрагмент кода):
+3. Add a mask to an area the automation missed (a chat, a panel with personal data, a sensitive code fragment):
 
    ```powershell
    .venv\Scripts\python.exe -m video_obfuscator mask-region "work/plans/video__60s_30s.json" --from 0 --to 12.5 --box 0.72,0.12,0.98,0.55 --label "chat panel"
    ```
 
-   Ручная область рисуется поверх всего, включая код, на интервале `[from, to)`.
+   A manual region is drawn on top of everything, including code, over the interval `[from, to)`.
 
-4. Снимите лишнюю автоматическую маску с полезного документа или чата (центр маски внутри прямоугольника и интервалы пересекаются):
+4. Remove a redundant automatic mask from a useful document or chat (mask centre inside the rectangle and intervals overlapping):
 
    ```powershell
    .venv\Scripts\python.exe -m video_obfuscator allow-box "work/plans/video__60s_30s.json" --from 0 --to 30 --box 0.10,0.20,0.65,0.45
    ```
 
-   `allow-box` удаляет только `text_masks` и `region_masks` (включая автоматические полосы chrome/taskbar); лица и лицетреки он не затрагивает.
+   `allow-box` only removes `text_masks` and `region_masks` (including automatic chrome/taskbar strips); it does not affect faces or face tracks.
 
-5. Пересоберите превью при необходимости, затем выполните `render` и `audit`. План JSON — источник истины для рендера: правки в плане попадают в следующий рендер без повторного анализа.
+5. Rebuild previews if needed, then run `render` and `audit`. The JSON plan is the source of truth for rendering: plan edits go into the next render without re-analysis.
 
-### Пакетная обработка
+### Batch processing
 
 ```powershell
-# Только проанализировать видео, в имени которых есть "interview" (не более двух)
+# Only analyse videos whose names contain "interview" (at most two)
 .venv\Scripts\python.exe -m video_obfuscator batch --only "interview" --limit 2 --analyze-only
 
-# Полный цикл с превью; существующие результаты пропускаются
+# Full cycle with previews; existing results are skipped
 .venv\Scripts\python.exe -m video_obfuscator batch --only "interview" --limit 2 --preview
 
-# Пересобрать всё заново
+# Rebuild everything from scratch
 .venv\Scripts\python.exe -m video_obfuscator batch --force
 ```
 
-### Полный цикл с аудитом
+### Full cycle with audit
 
-Пайплайн состоит из трёх шагов, и аудит — отдельная команда, которую нужно вызвать явно:
+The pipeline has three steps, and the audit is a separate command that must be invoked explicitly:
 
 ```powershell
-# 1. Анализ: строит план масок в work/plans/
+# 1. Analysis: builds the mask plan in work/plans/
 .venv\Scripts\python.exe -m video_obfuscator analyze "video.mp4"
 
-# 2. Рендер: собирает output/<имя>_anonymized.mp4 и сам проверяет громкость
+# 2. Render: builds output/<name>_anonymized.mp4 and checks loudness itself
 .venv\Scripts\python.exe -m video_obfuscator render "work/plans/video.json" --encoder nvenc --audio yt
 
-# 3. Аудит: независимо ищет оставшиеся лица и проверяет звук
+# 3. Audit: independently looks for remaining faces and checks the audio
 .venv\Scripts\python.exe -m video_obfuscator audit "output/video_anonymized.mp4" --fps 1 --plan "work/plans/video.json"
 ```
 
-На полном видео аудит при 1 fps занимает примерно 10–15 минут. Длинный рендер удобно запускать отсоединённым, а аудит — после появления готового файла:
+On a full video, an audit at 1 fps takes about 10–15 minutes. A long render is convenient to launch detached, with the audit started after the finished file appears:
 
 ```powershell
-# рендер в фоне; скрипт сразу печатает PID и путь к логу
+# render in the background; the script prints the PID and log path immediately
 .venv\Scripts\python.exe scripts\run_detached.py --log work\logs\render.log -- render "work/plans/video.json"
 
-# после завершения рендера — аудит тоже можно отправить в фон
+# after the render finishes, the audit can also be sent to the background
 .venv\Scripts\python.exe scripts\run_detached.py --log work\logs\audit.log -- audit "output/video_anonymized.mp4" --fps 1 --plan "work/plans/video.json"
 ```
 
-`run_detached.py` не ждёт завершения команды, поэтому аудит нужно запускать только после того, как рендер закончился и файл `output/video_anonymized.mp4` существует. Аудит автоматически подхватывает одноимённый план (для `output/video_anonymized.mp4` — `work/plans/video.json`), поэтому `--plan` можно не указывать; для рендера поддиапазона из большего плана добавьте `--plan-offset SEC`.
+`run_detached.py` does not wait for the command to finish, so start the audit only after the render is done and `output/video_anonymized.mp4` exists. The audit picks up the matching plan automatically (for `output/video_anonymized.mp4` — `work/plans/video.json`), so `--plan` can be omitted; when rendering a sub-range from a larger plan, add `--plan-offset SEC`.
 
-### Тесты
+### Tests
 
 ```powershell
 .venv\Scripts\python.exe -m pytest -q
 ```
 
-Тесты используют только синтетические данные и установленные зависимости проекта: не обращаются к сети, GPU, ffmpeg и файлам моделей, не читают `config.local.yaml`.
+Tests use only synthetic data and the project's installed dependencies: they do not access the network, GPU, ffmpeg, or model files, and do not read `config.local.yaml`.
 
-## Параметры конфигурации
+## Configuration parameters
 
-Все параметры лежат в `config.yaml`; локальные переопределения — в `config.local.yaml` (сливается с `config.yaml`). Значения по умолчанию рассчитаны на публичный режим и загрузку на YouTube. Ниже расшифровка каждого параметра.
+All parameters live in `config.yaml`; local overrides go into `config.local.yaml` (merged with `config.yaml`). The defaults target public mode and YouTube upload. Every parameter is described below.
 
 ### `paths`
 
-| Параметр | По умолчанию | За что отвечает |
+| Parameter | Default | What it controls |
 |---|---|---|
-| `input_dir` | `input` | Папка с исходными видео (только чтение). Переопределяется `VO_INPUT_DIR`. |
-| `output_dir` | `output` | Куда пишутся готовые `*_anonymized.mp4`. Переопределяется `VO_OUTPUT_DIR`. |
-| `work_dir` | `work` | Планы, превью, отчёты аудита, кэш. Переопределяется `VO_WORK_DIR`. |
-| `models_dir` | `models` | Веса моделей лиц. Переопределяется `VO_MODELS_DIR`. |
+| `input_dir` | `input` | Folder with source videos (read-only). Overridden by `VO_INPUT_DIR`. |
+| `output_dir` | `output` | Where finished `*_anonymized.mp4` files are written. Overridden by `VO_OUTPUT_DIR`. |
+| `work_dir` | `work` | Plans, previews, audit reports, cache. Overridden by `VO_WORK_DIR`. |
+| `models_dir` | `models` | Face model weights. Overridden by `VO_MODELS_DIR`. |
 
-### `models` — детектор лиц
+### `models` — face detector
 
-| Параметр | По умолчанию | За что отвечает |
+| Parameter | Default | What it controls |
 |---|---|---|
-| `face` | `yolov8m-face-lindevs.pt` | Имя файла весов в `models_dir`. |
-| `face_img_size` | `960` | Размер входа детектора YOLO; больше — лучше видны мелкие лица, медленнее. |
-| `face_conf` | `0.20` | Порог уверенности полнокадрового прохода. |
-| `face_iou` | `0.50` | IoU-порог NMS внутри предсказания YOLO. |
-| `face_tiled` | `true` | Включает второй проход по тайлам 3×3 (мелкие/повёрнутые/частично скрытые лица). |
-| `face_tile_conf` | `0.08` | Низкий порог для тайлового прохода; пограничные и гигантские ложные боксы дополнительно отсекаются в коде. |
+| `face` | `yolov8m-face-lindevs.pt` | Weight file name in `models_dir`. |
+| `face_img_size` | `960` | YOLO detector input size; larger sees small faces better but is slower. |
+| `face_conf` | `0.20` | Confidence threshold for the full-frame pass. |
+| `face_iou` | `0.50` | IoU threshold for NMS inside the YOLO prediction. |
+| `face_tiled` | `true` | Enables the second 3×3 tiled pass (small/rotated/partially hidden faces). |
+| `face_tile_conf` | `0.08` | Low threshold for the tiled pass; edge-touching and oversized false boxes are additionally filtered in code. |
 
-### `sampling` — частота анализа
+### `sampling` — analysis rate
 
-| Параметр | По умолчанию | За что отвечает |
+| Parameter | Default | What it controls |
 |---|---|---|
-| `face_fps` | `3.0` | Сколько раз в секунду запускается детектор лиц; промежуточные кадры восстанавливаются интерполяцией/сглаживанием. |
-| `ocr_fps` | `1.0` | Сколько раз в секунду запускается OCR для текстовых масок и подписей. |
-| `tiled_every` | `3` | Тайловый проход лиц на каждом N-м сэмпле лиц (3 = раз в секунду при `face_fps: 3`). Кадры, совпадающие с OCR, всегда идут с тайлами. |
+| `face_fps` | `3.0` | How many times per second the face detector runs; intermediate frames are reconstructed by interpolation/smoothing. |
+| `ocr_fps` | `1.0` | How many times per second OCR runs for text masks and labels. |
+| `tiled_every` | `3` | Tiled face pass on every Nth face sample (3 = once per second at `face_fps: 3`). Frames coinciding with OCR always use tiling. |
 
-### `faces` — маски лиц
+### `faces` — face masks
 
-| Параметр | По умолчанию | За что отвечает |
+| Parameter | Default | What it controls |
 |---|---|---|
-| `expand_left`, `expand_right` | `0.55` | Расширение бокса лица влево/вправо как доля ширины бокса (волосы, уши, край головы). |
-| `expand_top` | `0.65` | Расширение вверх как доля высоты бокса. |
-| `expand_bottom` | `0.75` | Расширение вниз как доля высоты (подбородок, шея). |
-| `min_pad_px` | `6` | Минимальное расширение в пикселях для очень маленьких лиц. |
-| `hold_sec` | `0.8` | Сколько секунд держать маску до первой и после последней детекции трека. 0.8 с закрывает лицо, появляющееся сразу после смены раскладки видеозвонка. |
-| `max_gap_sec` | `1.5` | Максимальный разрыв между детекциями, который соединяется интерполяцией; более длинные разрывы не перекрываются. |
-| `smooth_sec` | `0.9` | Окно стабилизации маски: центр усредняется по соседним сэмплам в пределах ±`smooth_sec/2`, а размер покрывает все боксы в окне. `0` отключает сглаживание. |
-| `smooth_pad` | `0.02` | Дополнительный запас (доля) к полуширине/полувысоте сглаженной маски. |
-| `smooth_max_samples` | `8` | Максимум соседних сэмплов с каждой стороны, участвующих в окне сглаживания. |
-| `smooth_shrink_rate` | `0.35` | Максимальная скорость сжатия маски (доля радиуса в секунду). Рост мгновенный, сжатие медленное — убирает «дыхание» после движений головы. |
-| `min_box_px` | `14` | Детекции лиц меньше этого размера (px) отбрасываются как шум. |
-| `fill_color_rgb` | `[43, 46, 54]` | Цвет сплошных капсул живых лиц (RGB). |
-| `mask_style` | `pixelate` | Чем закрывать **все** лица: `pixelate` — крупной мозаикой исходного лица/портрета внутри капсулы или диска; `solid` — сплошной заливкой цвета `fill_color_rgb`. Старое имя `portrait_mask_style` из ранних планов принимается как псевдоним. |
-| `pixelate_block_px` | `32` | Размер блока мозаики при 1080p (для другой высоты масштабируется пропорционально). Крупные блоки выбраны намеренно: пикселизация слабее сплошной маски, особенно для многократно повторяющегося статичного портрета. |
+| `expand_left`, `expand_right` | `0.55` | Face box expansion left/right as a fraction of the box width (hair, ears, head edge). |
+| `expand_top` | `0.65` | Expansion upwards as a fraction of the box height. |
+| `expand_bottom` | `0.75` | Expansion downwards as a fraction of the height (chin, neck). |
+| `min_pad_px` | `6` | Minimum expansion in pixels for very small faces. |
+| `hold_sec` | `0.8` | How many seconds to hold the mask before the first and after the last detection of a track. 0.8 s covers a face that appears right after a video-call layout change. |
+| `max_gap_sec` | `1.5` | Maximum gap between detections that is bridged by interpolation; longer gaps are not covered. |
+| `smooth_sec` | `0.9` | Mask stabilisation window: the centre is averaged over nearby samples within ±`smooth_sec/2`, and the size covers all boxes in the window. `0` disables smoothing. |
+| `smooth_pad` | `0.02` | Extra margin (fraction) on the half-width/half-height of the stabilised mask. |
+| `smooth_max_samples` | `8` | Maximum number of neighbouring samples on each side included in the smoothing window. |
+| `smooth_shrink_rate` | `0.35` | Maximum mask shrink rate (fraction of radius per second). Growth is instant, shrinking is slow — removes "breathing" after head movements. |
+| `min_box_px` | `14` | Face detections smaller than this size (px) are dropped as noise. |
+| `fill_color_rgb` | `[43, 46, 54]` | Colour of solid live-face capsules (RGB). |
+| `mask_style` | `pixelate` | How **all** faces are covered: `pixelate` — a coarse mosaic of the underlying face/portrait inside the capsule or disc; `solid` — a solid fill in `fill_color_rgb`. The legacy name `portrait_mask_style` from early plans is accepted as an alias. |
+| `pixelate_block_px` | `32` | Mosaic block size at 1080p (scaled proportionally for other heights). Large blocks are intentional: pixelation is weaker than a solid mask, especially for a repeatedly shown static portrait. |
 
-### `text` — текстовые маски и подписи
+### `text` — text masks and labels
 
-| Параметр | По умолчанию | За что отвечает |
+| Parameter | Default | What it controls |
 |---|---|---|
-| `enabled` | `true` | Включает OCR-маскирование текста (лица маскируются в любом случае). |
-| `min_conf` | `0.45` | Минимальная уверенность OCR, чтобы считать бокс текстом и маскировать его. |
-| `pad_frac` | `0.18` | Отступ вокруг текстового бокса как доля его высоты. |
-| `min_pad_px`, `max_pad_px` | `3`, `10` | Нижняя и верхняя границы отступа в пикселях. |
-| `add_half_window` | `true` | Безопасные перекрывающиеся окна: маска сэмпла `t` активна на `[t − 1/ocr_fps, t + 1/ocr_fps]`; в любой момент действует объединение масок соседних сэмплов. |
-| `fill_color_rgb` | `[43, 46, 54]` | Цвет прямоугольных масок текста, полос chrome/taskbar и ручных регионов. |
-| `allowlist` | список UI-слов | Слова и фразы интерфейса (Mute, Chat, Java, поиск и т. п.), которые можно оставить видимыми. Сравнение без учёта регистра, для длинных слов допускается небольшая OCR-опечатка. |
-| `skip_regexes` | 5 regex | Безобидные значения, которые не маскируются: время, дата, числа из 1–3 цифр, одиночные символы, строки только из знаков препинания. |
-| `url_regex` | regex URL/доменов | Строки, похожие на URL/домен, считаются чувствительными (маскируются всегда, даже если похожи на код) и используются для поиска панели браузера. |
+| `enabled` | `true` | Enables OCR text masking (faces are masked regardless). |
+| `min_conf` | `0.45` | Minimum OCR confidence for a box to be treated as text and masked. |
+| `pad_frac` | `0.18` | Padding around a text box as a fraction of its height. |
+| `min_pad_px`, `max_pad_px` | `3`, `10` | Lower and upper bounds for the padding in pixels. |
+| `add_half_window` | `true` | Safety overlap windows: a mask from sample `t` is active on `[t − 1/ocr_fps, t + 1/ocr_fps]`; at any moment the union of neighbouring sample masks is active. |
+| `fill_color_rgb` | `[43, 46, 54]` | Colour of rectangular text masks, chrome/taskbar strips, and manual regions. |
+| `allowlist` | list of UI words | UI words and phrases (Mute, Chat, Java, search, etc.) that may stay visible. Comparison is case-insensitive; small OCR typos are tolerated for long words. |
+| `skip_regexes` | 5 regexes | Harmless values that are not masked: time, date, 1–3 digit numbers, single characters, punctuation-only strings. |
+| `url_regex` | URL/domain regex | URL/domain-like strings are treated as sensitive (always masked, even if they look like code) and are used to detect the browser bar. |
 
-### `encoding` — видео и звук
+### `encoding` — video and audio
 
-| Параметр | По умолчанию | За что отвечает |
+| Parameter | Default | What it controls |
 |---|---|---|
-| `encoder` | `nvenc` | Видеоэнкодер: `nvenc` (NVIDIA RTX), `qsv` (Intel Quick Sync), `x264` (CPU-резерв). Переопределяется `--encoder`. |
-| `video_bitrate_ceiling_mbps` | `8` | Потолок битрейта (`maxrate`, `bufsize` = 2×) для `nvenc` и `qsv`; для `x264` не применяется. |
-| `audio` | `yt` | Аудиорежим: `yt` — нормализация и AAC для YouTube, `copy` — исходная дорожка без изменений. Переопределяется `--audio`. |
-| `audio_normalization.target_lufs` | `-14.0` | Целевая интегральная громкость, LUFS. |
-| `audio_normalization.true_peak_db` | `-1.5` | Потолок истинного пика, dBTP (запас под перекодирование YouTube). |
-| `audio_normalization.lra` | `11.0` | Целевой диапазон громкости (LRA), LU. |
-| `audio_normalization.lra_compress_above` | `15.0` | Если измеренный LRA выше порога, перед `loudnorm` включается мягкий речевой компрессор. |
-| `audio_normalization.compressor.threshold_db` | `-18.0` | Порог компрессора, дБ. |
-| `audio_normalization.compressor.ratio` | `2.0` | Степень сжатия (2:1 — мягкая). |
-| `audio_normalization.compressor.attack_ms` / `release_ms` | `20` / `250` | Время атаки и восстановления компрессора, мс. |
-| `audio_normalization.compressor.makeup_db` | `0.0` | Дополнительное усиление после компрессора, дБ. |
-| `audio_normalization.codec` | `aac` | Кодек аудио (AAC-LC). |
-| `audio_normalization.sample_rate` | `48000` | Частота дискретизации готового аудио, Гц. |
-| `audio_normalization.channels` | `2` | Каналы (стерео). |
-| `audio_normalization.bitrate` | `384k` | Целевой битрейт AAC; встроенный энкодер ffmpeg на речи обычно фактически даёт ~225–275 кбит/с. |
-| `nvenc.preset` | `p6` | Пресет NVENC (скорость/качество). |
-| `nvenc.cq` | `19` | Качество NVENC: меньше — лучше и больше файл. |
-| `nvenc.multipass` | `qres` | Двухпроходное распределение битв в NVENC. |
-| `qsv.preset` | `slow` | Пресет QSV. |
-| `qsv.global_quality` | `17` | Качество QSV (ICQ); 17 выбрано по бенчмарку для мелкого кода. |
-| `qsv.look_ahead` | `1` | Включает look-ahead QSV (без него качество заметно падает). |
-| `x264.preset` | `medium` | Пресет libx264. |
-| `x264.crf` | `17` | Качество libx264: меньше — лучше и больше файл. |
+| `encoder` | `nvenc` | Video encoder: `nvenc` (NVIDIA RTX), `qsv` (Intel Quick Sync), `x264` (CPU fallback). Overridden by `--encoder`. |
+| `video_bitrate_ceiling_mbps` | `8` | Bitrate ceiling (`maxrate`, `bufsize` = 2×) for `nvenc` and `qsv`; not applied to `x264`. |
+| `audio` | `yt` | Audio mode: `yt` — normalisation and AAC for YouTube, `copy` — original track untouched. Overridden by `--audio`. |
+| `audio_normalization.target_lufs` | `-14.0` | Target integrated loudness, LUFS. |
+| `audio_normalization.true_peak_db` | `-1.5` | True peak ceiling, dBTP (headroom for YouTube transcoding). |
+| `audio_normalization.lra` | `11.0` | Target loudness range (LRA), LU. |
+| `audio_normalization.lra_compress_above` | `15.0` | If measured LRA is above this threshold, a gentle speech compressor is enabled before `loudnorm`. |
+| `audio_normalization.compressor.threshold_db` | `-18.0` | Compressor threshold, dB. |
+| `audio_normalization.compressor.ratio` | `2.0` | Compression ratio (2:1 is gentle). |
+| `audio_normalization.compressor.attack_ms` / `release_ms` | `20` / `250` | Compressor attack and release times, ms. |
+| `audio_normalization.compressor.makeup_db` | `0.0` | Additional gain after the compressor, dB. |
+| `audio_normalization.codec` | `aac` | Audio codec (AAC-LC). |
+| `audio_normalization.sample_rate` | `48000` | Finished audio sample rate, Hz. |
+| `audio_normalization.channels` | `2` | Channels (stereo). |
+| `audio_normalization.bitrate` | `384k` | Target AAC bitrate; on speech the built-in ffmpeg encoder usually actually produces ~225–275 kbit/s. |
+| `nvenc.preset` | `p6` | NVENC preset (speed/quality). |
+| `nvenc.cq` | `19` | NVENC quality: lower is better and produces a larger file. |
+| `nvenc.multipass` | `qres` | Two-pass bit distribution in NVENC. |
+| `qsv.preset` | `slow` | QSV preset. |
+| `qsv.global_quality` | `17` | QSV quality (ICQ); 17 was chosen by benchmarking on small code. |
+| `qsv.look_ahead` | `1` | Enables QSV look-ahead (without it quality drops noticeably). |
+| `x264.preset` | `medium` | libx264 preset. |
+| `x264.crf` | `17` | libx264 quality: lower is better and produces a larger file. |
 
-## Как это работает
+## How it works
 
-1. **Сэмплирование.** Анализ читает кадр-поток с частотой `max(face_fps, ocr_fps)`: по умолчанию 3 к/с для лиц (`sampling.face_fps: 3.0`) и 1 к/с для OCR (`sampling.ocr_fps: 1.0`).
-2. **Детекция лиц.** Каждый сэмпл лиц проходит полнокадровый детектор YOLOv8-face; каждый 3-й сэмпл лиц (`sampling.tiled_every: 3`) дополнительно обрабатывается тайлами 3×3 с перекрытием, результаты объединяются NMS. Частичные боксы, обрезанные внутренней границей тайла, отбрасываются (их видит соседний перекрывающийся тайл), а боксы сильно разного размера не объединяются — это исключает гигантские ложные маски на смене раскладки. Кадры, совпадающие с OCR-сэмплами, всегда используют тайловый проход.
-3. **Трекинг, геометрия и стабилизация.** Детекции связываются в треки жадным IoU; между соседними сэмплами маска интерполируется, если разрыв не больше `faces.max_gap_sec` (1.5 с), и удерживается `faces.hold_sec` (0.8 с) до первого/после последнего сэмпла — это закрывает лицо, появляющееся сразу после смены раскладки видеозвонка, ещё до следующей детекции. Коробка расширяется на `faces.expand_*` и `faces.min_pad_px`. Живые лица стабилизируются (`faces.smooth_sec: 0.9`): центр маски усредняется по центрированному окну времени, а размер покрывает все расширенные боксы лиц в этом окне; рост размера мгновенный, сжатие ограничено `faces.smooth_shrink_rate` (0.35/с). Это убирает «дыхание» и дрожание капсулы, не открывая лицо. Статичный маленький трек (портрет или фото-аватар) получает диск с радиусом не меньше 15% высоты кадра. На рендере **все** лица закрываются пиксельной мозаикой (`faces.mask_style: pixelate`, блок `faces.pixelate_block_px`): живые — внутри капсулы, статичные портреты — внутри диска; сетка блоков привязана к кадру, поэтому мозаика не «шиммерит». Вариант `mask_style: solid` возвращает сплошные капсулы/диски цвета `fill_color_rgb`. Одинаковые текстовые маски соседних сэмплов склеиваются в один интервал и не перерисовываются повторно.
-4. **OCR и защита кода.** RapidOCR (PP-OCRv5, детектор + кириллическая модель признания) читает полноразмерный кадр. Вокруг каждого найденного лица дополнительно запускаются увеличенные OCR-пробы (зум на 2×), чтобы поймать мелкие подписи участников у края плитки. Для каждого OCR-кадра `analyze_code` определяет защищённые боксы кода: кодовые строки, блоки с нумерацией строк (гуттер), комментарии, аннотации перед классом, закрывающие скобки; строки группируются по визуальным рядам так, чтобы удалённая подпись на той же высоте не попадала в защиту.
-5. **Условный проход 1.5×.** Если среди кандидатов на маскирование вне кода есть достаточно длинный/широкий текст (длинная строка документа, чат, крупная подпись) или их много, выполняется дополнительный OCR-проход по кадру в масштабе 1.5×; результаты объединяются, защита кода пересчитывается.
-6. **Текстовые маски.** `TextPolicy` маскирует все OCR-боксы с уверенностью не ниже `text.min_conf` вне защищённого кода, кроме безобидных подписей из `text.allowlist` и совпадений с `text.skip_regexes` (часы, даты, счётчики, одиночные символы). URL маскируются всегда. Бокс расширяется на `text.pad_frac`/`min_pad_px`/`max_pad_px`.
-7. **Полосы chrome/taskbar.** Если в верхней зоне найден URL-подобный текст, на это окно добавляется регион `browser_chrome` во всю ширину; если внизу найдены время/дата/поиск — регион `taskbar` во всю ширину.
-8. **Безопасные окна текстовых масок.** При `text.add_half_window: true` маска, найденная в момент `t`, активна на `[t − 1/ocr_fps, t + 1/ocr_fps]`, то есть соседние окна перекрываются и используется объединение масок соседних сэмплов; последнее окно продлевается до конца клипа. Это снижает риск «мигания» текста между сэмплами OCR.
-9. **План JSON.** Результат анализа (`work/plans/*.json`) содержит источник и параметры клипа, треки лиц, текстовые маски с временными интервалами, регионы, сэмплы защищённого кода, статистику и конфиг `faces`/`text`. Рендер и превью читают только план.
-10. **Рендер одним проходом.** Кадры исходника подаются в ffmpeg через pipe; маски текста/регионов заливаются непрозрачным прямоугольником, все лица (живые — капсула, статичные портреты — диск) закрываются крупной пиксельной мозаикой; при `faces.mask_style: solid` — сплошной заливкой. Кодирование H.264 (`yuv420p`, `+faststart`, без метаданных/глав/субтитров) через `h264_nvenc` (preset `p6`, CQ 19, multipass `qres`), `h264_qsv` (preset `slow`, global_quality 17, look_ahead 1) или `libx264` (preset `medium`, CRF 17); для `nvenc`/`qsv` действует потолок битрейта `encoding.video_bitrate_ceiling_mbps` (8 Мбит/с). По внутреннему бенчмарку ([docs/encoder-benchmark.md](docs/encoder-benchmark.md)) на фрагментах с мелким кодом NVENC остаётся основным (лучшие PSNR/VMAF и OCR-читаемость, 220–300 fps), а QSV с `gq17` и `look_ahead=1` пригоден для параллельного рендера; `libx264` — резервный вариант. Число кадров ограничивается длительностью клипа (`round(duration × fps)`): ffmpeg иногда отдаёт на 1–2 кадра больше, и они оказались бы за пределами всех интервалов масок — то есть последний кадр ушёл бы без анонимизации. Временный файл `<output>.part` заменяет итоговый только после успешного закрытия энкодера.
-11. **Аудит.** Выполняется отдельной командой `audit` после `render`/`run`/`batch` (автоматически из этих команд не вызывается). `audit` независимо прогоняет тайловый детектор лиц по готовому файлу с частотой `--fps` и порогом `--conf`, а также измеряет громкость итоговой дорожки. Отчёт сохраняется в `work/audits/<stem>.json`; при обнаруженных лицах или провале проверки команда возвращает код 1. Проверка громкости сразу после сборки звука при этом выполняется внутри `render` автоматически: при выходе за допуск звук пересобирается, отчёт пишется в `work/audits/`.
+```mermaid
+flowchart LR
+    A[Source video] --> B[analyze]
+    B --> B1[Frames at face/OCR rate]
+    B1 --> B2[YOLO face detection<br/>tracking + stabilisation]
+    B1 --> B3[RapidOCR + code guard<br/>text masks and strips]
+    B2 --> P[(Plan JSON<br/>work/plans/*.json)]
+    B3 --> P
+    P --> V[preview / manual edits<br/>mask-region, allow-box]
+    V --> P
+    P --> R[render]
+    R --> R1[Pixelate faces<br/>fill text/region masks]
+    R1 --> R2[H.264 encode<br/>+ loudnorm AAC audio]
+    R2 --> O[Anonymized MP4]
+    O --> U[audit<br/>remaining faces + loudness]
+    U --> F[Human review and publish]
+```
 
-## Аудио
+1. **Sampling.** Analysis reads the frame stream at `max(face_fps, ocr_fps)`: by default 3 fps for faces (`sampling.face_fps: 3.0`) and 1 fps for OCR (`sampling.ocr_fps: 1.0`).
+2. **Face detection.** Every face sample runs through the full-frame YOLOv8-face detector; every 3rd face sample (`sampling.tiled_every: 3`) is additionally processed in overlapping 3×3 tiles, and results are merged by NMS. Partial boxes cut by an inner tile border are discarded (the neighbouring overlapping tile sees them), and boxes of very different sizes are not merged — this prevents giant false masks when the layout changes. Frames coinciding with OCR samples always use the tiled pass.
+3. **Tracking, geometry, and stabilisation.** Detections are linked into tracks by greedy IoU; between adjacent samples the mask is interpolated if the gap is at most `faces.max_gap_sec` (1.5 s) and held for `faces.hold_sec` (0.8 s) before the first / after the last detection — this covers a face appearing right after a video-call layout change, before the next detection. The box is expanded by `faces.expand_*` and `faces.min_pad_px`. Live faces are stabilised (`faces.smooth_sec: 0.9`): the mask centre is averaged over a centred time window, and the size covers all expanded face boxes in that window; growth is instant, while shrinking is limited by `faces.smooth_shrink_rate` (0.35/s). This removes capsule "breathing" and jitter without exposing the face. A small static track (portrait or profile photo) gets a disc with a radius of at least 15% of the frame height. At render time **all** faces are covered with a pixel mosaic (`faces.mask_style: pixelate`, block `faces.pixelate_block_px`): live faces inside a capsule, static portraits inside a disc; the block grid is anchored to the frame, so the mosaic does not shimmer. `mask_style: solid` restores solid capsules/discs in `fill_color_rgb`. Identical text masks from neighbouring samples are merged into one interval and not redrawn repeatedly.
+4. **OCR and code protection.** RapidOCR (PP-OCRv5, detector + Cyrillic recognition model) reads the full-size frame. Around every detected face, additional zoomed OCR probes (2× zoom) are run to catch small participant labels at tile edges. For each OCR frame, `analyze_code` determines protected code boxes: code lines, numbered line blocks (gutter), comments, annotations before a class, and closing braces; lines are grouped by visual rows so that a removed label at the same height does not fall under protection.
+5. **Conditional 1.5× pass.** If there is sufficiently long/wide text among the masking candidates outside code (a long document line, a chat, a large label) or there are many of them, an extra OCR pass is run on the frame at 1.5× scale; results are merged and code protection is recomputed.
+6. **Text masks.** `TextPolicy` masks every OCR box with confidence at least `text.min_conf` outside protected code, except harmless labels from `text.allowlist` and matches of `text.skip_regexes` (clock, dates, counters, single characters). URLs are always masked. The box is expanded by `text.pad_frac`/`min_pad_px`/`max_pad_px`.
+7. **Chrome/taskbar strips.** If URL-like text is found in the top zone, a full-width `browser_chrome` region is added for that window; if time/date/search is found at the bottom, a full-width `taskbar` region is added.
+8. **Safe text mask windows.** With `text.add_half_window: true`, a mask found at time `t` is active on `[t − 1/ocr_fps, t + 1/ocr_fps]`, so adjacent windows overlap and the union of neighbouring sample masks is used; the last window is extended to the end of the clip. This reduces the risk of text "flickering" between OCR samples.
+9. **JSON plan.** The analysis result (`work/plans/*.json`) contains the source and clip parameters, face tracks, text masks with time intervals, regions, protected code samples, statistics, and the `faces`/`text` config. Rendering and previews read only the plan.
+10. **Single-pass render.** Source frames are piped into ffmpeg; text/region masks are filled with an opaque rectangle, and all faces (live — capsule, static portraits — disc) are covered with a coarse pixel mosaic; with `faces.mask_style: solid`, with a solid fill. H.264 encoding (`yuv420p`, `+faststart`, no metadata/chapters/subtitles) via `h264_nvenc` (preset `p6`, CQ 19, multipass `qres`), `h264_qsv` (preset `slow`, global_quality 17, look_ahead 1), or `libx264` (preset `medium`, CRF 17); `nvenc`/`qsv` respect the `encoding.video_bitrate_ceiling_mbps` ceiling (8 Mbit/s). According to the in-project benchmark ([docs/encoder-benchmark.md](docs/encoder-benchmark.md)), on small-code fragments NVENC remains the primary encoder (best PSNR/VMAF and OCR readability, 220–300 fps), while QSV with `gq17` and `look_ahead=1` is suitable for parallel rendering; `libx264` is the fallback. The frame count is capped at the clip duration (`round(duration × fps)`): ffmpeg sometimes returns 1–2 extra frames that would fall outside all mask intervals, meaning the last frame would pass without anonymisation. The temporary `<output>.part` file replaces the final file only after the encoder closes successfully.
+11. **Audit.** Run as a separate `audit` command after `render`/`run`/`batch` (it is not called automatically by those commands). `audit` independently runs the tiled face detector over the finished file at `--fps` frequency and `--conf` threshold, and measures the loudness of the final track. The report is saved in `work/audits/<stem>.json`; the command exits with code 1 if faces are found or the check fails. The loudness check right after audio assembly is still performed automatically inside `render`: if it is out of tolerance, the audio is rebuilt and a report is written to `work/audits/`.
 
-### Выбранные параметры для YouTube
+## Audio
 
-Для публикации на YouTube в проекте выбраны и стоят по умолчанию:
+### Chosen parameters for YouTube
 
-- **`target_lufs: -14.0`** — интегральная громкость −14 LUFS. YouTube ориентируется примерно на −14 LUFS (это измеряемое поведение плеера, а не опубликованный стандарт): более громкие ролики он приглушает, а тихие сам не поднимает. Поэтому сводить громче −14 невыгодно, а тише — ролик будет звучать тише соседних.
-- **`true_peak_db: -1.5`** — истинный пик не выше −1,5 dBTP: запас на перекодирование YouTube в Opus/AAC, чтобы не получить клиппинг.
-- **`lra: 11.0`** — целевой диапазон громкости 11 LU; при `lra_compress_above: 15.0` включается мягкая речевая компрессия (2:1, порог −18 дБ).
-- **`codec: aac`, `sample_rate: 48000`, `channels: 2`, `bitrate: 384k`** — AAC-LC 48 кГц стерео с целевым битрейтом 384 кбит/с (рекомендация YouTube для загрузки; встроенный AAC-энкодер ffmpeg на речи обычно фактически использует ~225–275 кбит/с).
-- Допуск после рендера: громкость от `target_lufs − 1.5` до `target_lufs + 1.0` LUFS и true peak не выше −1.0 dBTP.
+For publishing to YouTube, the project sets and uses these defaults:
 
-Все эти значения задаются в `config.yaml` → `encoding.audio_normalization` (см. таблицу параметров выше). Если нужен другой уровень, например −16 LUFS, достаточно поменять `target_lufs` и `true_peak_db`; логика нормализации и допусков пересчитается от новых значений.
+- **`target_lufs: -14.0`** — integrated loudness −14 LUFS. YouTube targets roughly −14 LUFS (this is measurable player behaviour, not a published standard): louder videos are turned down, quiet ones are not raised. Normalising louder than −14 is therefore counterproductive, while quieter output will sound quieter than neighbouring videos.
+- **`true_peak_db: -1.5`** — true peak no higher than −1.5 dBTP: headroom for YouTube's Opus/AAC transcoding to avoid clipping.
+- **`lra: 11.0`** — target loudness range 11 LU; with `lra_compress_above: 15.0`, gentle speech compression (2:1, threshold −18 dB) is enabled.
+- **`codec: aac`, `sample_rate: 48000`, `channels: 2`, `bitrate: 384k`** — AAC-LC 48 kHz stereo with a 384 kbit/s target bitrate (YouTube's upload recommendation; on speech the built-in ffmpeg AAC encoder usually actually produces ~225–275 kbit/s).
+- Post-render tolerance: loudness from `target_lufs − 1.5` to `target_lufs + 1.0` LUFS and true peak no higher than −1.0 dBTP.
 
-- `encoding.audio: yt` (по умолчанию) — двухпроходная нормализация громкости для YouTube:
-  - первый проход измеряет `input_i`, `input_tp`, `input_lra`, `input_thresh` через ffmpeg `loudnorm`;
-  - если `input_lra` выше `lra_compress_above` (15 LU), перед `loudnorm` включается мягкий речевой компрессор (`acompressor`: порог −18 дБ, ratio 2.0, attack 20 мс, release 250 мс), после чего измерение повторяется;
-  - второй проход применяет `loudnorm` с измеренными значениями: цель −14 LUFS (`target_lufs`), true peak −1.5 dBTP (`true_peak_db`), LRA 11 (`lra`), `linear=true`;
-  - кодирование: AAC-LC (`aac`), 48 кГц (`sample_rate`), стерео (`channels: 2`), целевой битрейт `384k` (встроенный AAC-энкодер ffmpeg на речи обычно фактически использует ~225–275 кбит/с; это нормально и прозрачно для интервью).
-- После рендера итоговый файл измеряется повторно. Допуск: интегральная громкость в диапазоне от −15.5 до −13.0 LUFS и true peak не выше −1.0 dBTP. Если проверка не пройдена, аудио-дорожка автоматически пересобирается без перекодирования видео (с более строгим целевым true peak), после чего файл измеряется ещё раз. Результат (режим, измерения до/после, флаг повторного ремакса, `passed`, `issues`) сохраняется в `work/audits/<stem_готового_файла>_audio.json`.
-- Если в источнике нет аудио или измерение не удалось, аудио копируется как есть (если дорожка присутствует).
-- `--audio copy` (или `encoding.audio: copy`) — исходная аудиодорожка копируется без перекодирования и нормализации. Флаг `--audio` доступен у `render`, `run` и `batch`.
-- `audit` независимо измеряет громкость готового файла и добавляет блок `audio` в отчёт `work/audits/<stem>.json`.
+All these values are set in `config.yaml` → `encoding.audio_normalization` (see the parameter table above). If you need a different level, for example −16 LUFS, just change `target_lufs` and `true_peak_db`; the normalisation and tolerance logic recalculates from the new values.
 
-## Ограничения и честные предупреждения
+- `encoding.audio: yt` (default) — two-pass loudness normalisation for YouTube:
+  - the first pass measures `input_i`, `input_tp`, `input_lra`, `input_thresh` via ffmpeg `loudnorm`;
+  - if `input_lra` is above `lra_compress_above` (15 LU), a gentle speech compressor (`acompressor`: threshold −18 dB, ratio 2.0, attack 20 ms, release 250 ms) is enabled before `loudnorm`, after which the measurement is repeated;
+  - the second pass applies `loudnorm` with the measured values: target −14 LUFS (`target_lufs`), true peak −1.5 dBTP (`true_peak_db`), LRA 11 (`lra`), `linear=true`;
+  - encoding: AAC-LC (`aac`), 48 kHz (`sample_rate`), stereo (`channels: 2`), target bitrate `384k` (on speech the built-in ffmpeg AAC encoder usually actually produces ~225–275 kbit/s; this is normal and transparent for interviews).
+- After rendering, the final file is measured again. Tolerance: integrated loudness between −15.5 and −13.0 LUFS and true peak no higher than −1.0 dBTP. If the check fails, the audio track is automatically rebuilt without re-encoding the video (with a stricter true peak target), and the file is measured once more. The result (mode, before/after measurements, re-mux flag, `passed`, `issues`) is saved in `work/audits/<finished_file_stem>_audio.json`.
+- If the source has no audio or measurement fails, audio is copied as is (if a track is present).
+- `--audio copy` (or `encoding.audio: copy`) — the original audio track is copied without transcoding or normalisation. The `--audio` flag is available on `render`, `run`, and `batch`.
+- `audit` independently measures the finished file's loudness and adds an `audio` block to the `work/audits/<stem>.json` report.
 
-- **Речь не анонимизируется.** Имена, голоса и любые устные сведения, произнесённые в видео, остаются как есть. В режиме `yt` аудио меняется только по громкости/кодированию.
-- **Код намеренно не трогается.** Если на экране демонстрируется код с именами, логинами, e-mail, токенами, ключами или внутренними ссылками, маска его не закроет. Проверяйте `protected_code_samples` и кадры с кодом; при необходимости закрывайте фрагмент вручную через `mask-region` или исключайте/монтируйте такое место в исходнике.
-- **Фон, одежда, руки, окружение остаются видимыми.** Маскируются лица и текстовые/ручные области, а не человек и не фон.
-- **Пикселизация слабее сплошной маски.** По умолчанию все лица закрываются крупной мозаикой; для многократно повторяющегося статичного портрета это менее надёжно, чем сплошной диск. Если нужна максимальная гарантия, поставьте `faces.mask_style: solid` (или увеличьте `pixelate_block_px`).
-- **Не вся визуальная информация ловится.** Текст, который OCR не распознал (мелкий, размытый, низкий контраст, нестандартный шрифт), или контент, появившийся между сэмплами, может остаться видимым; иконки, фото без обнаруженного лица, графика и иные не-текстовые носители персональных данных не гарантированно закрываются. Нужно ревью.
-- **Детектор лиц может ошибаться.** Экстремальные ракурсы, сильные перекрытия, частично скрытые или очень маленькие лица могут быть пропущены. Автоматический `audit` использует тот же класс детектора и не является доказательством отсутствия лиц; обязательны аудит и выборочная ручная проверка.
-- **Перед публикацией результат нужно просмотреть человеку.** Ни программа, ни аудит не дают юридической гарантии анонимности или полноты сокрытия данных.
+## Limitations and honest warnings
 
-## Гигиена репозитория
+- **Speech is not anonymised.** Names, voices, and any spoken information in the video remain as they are. In `yt` mode, audio changes only in loudness/encoding.
+- **Code is intentionally left alone.** If the screen shows code containing names, logins, emails, tokens, keys, or internal links, the mask will not cover it. Review `protected_code_samples` and frames with code; if needed, mask a fragment manually with `mask-region` or edit/remove that part in the source.
+- **Background, clothing, hands, and surroundings remain visible.** Faces and text/manual regions are masked, not the person or the background.
+- **Pixelation is weaker than a solid mask.** By default all faces are covered with a coarse mosaic; for a repeatedly shown static portrait this is less reliable than a solid disc. If maximum confidence is needed, set `faces.mask_style: solid` (or increase `pixelate_block_px`).
+- **Not all visual information is caught.** Text OCR failed to read (small, blurry, low contrast, unusual font) or content appearing between samples may remain visible; icons, photos without a detected face, graphics, and other non-text carriers of personal data are not guaranteed to be covered. Review is required.
+- **The face detector can make mistakes.** Extreme angles, heavy occlusion, partially hidden, or very small faces may be missed. The automated `audit` uses the same class of detector and is not proof that no faces remain; auditing and spot-checking manually are mandatory.
+- **A human must review the result before publishing.** Neither the program nor the audit provides a legal guarantee of anonymity or complete data concealment.
 
-`.gitignore` исключает из git:
+## Repository hygiene
 
-- `.venv/`, `models/` — окружение и веса моделей;
-- `input/`, `output/`, `work/` — исходники, результаты, планы, превью и аудиты;
-- `config.local.yaml` — локальные пути и настройки;
+`.gitignore` excludes from git:
+
+- `.venv/`, `models/` — environment and model weights;
+- `input/`, `output/`, `work/` — sources, results, plans, previews, and audits;
+- `config.local.yaml` — local paths and settings;
 - `__pycache__/`, `*.pyc`, `.pytest_cache/`, `*.log`, `*.part`, `*.audiotmp.mp4`.
 
-Планы (`work/plans/*.json`), листы ревью (`work/reviews/`), отчёты аудита и готовые видео содержат персональные данные (распознанный текст, кадры, имена файлов). Никогда не коммитьте их, даже если временно перенесли в другую папку или добавили в исключения. Не публикуйте `config.local.yaml` и не прикладывайте к issue реальные планы, скриншоты или видео.
+Plans (`work/plans/*.json`), review sheets (`work/reviews/`), audit reports, and finished videos contain personal data (recognised text, frames, file names). Never commit them, even if you temporarily moved them to another folder or added exceptions. Do not publish `config.local.yaml`, and do not attach real plans, screenshots, or videos to issues.
 
-Веса моделей не распространяются вместе с репозиторием: их получает `scripts/download_models.py`. Проверьте условия использования весов и инструментов перед публикацией.
+Model weights are not distributed with the repository: they are fetched by `scripts/download_models.py`. Check the terms of use of the weights and tools before publishing.
 
-## Сторонние компоненты и лицензии
+## Third-party components and licenses
 
-Проект использует сторонние библиотеки и модели; перед публикацией владельцу репозитория нужно выбрать лицензию для собственного кода и проверить лицензии зависимостей:
+The project uses third-party libraries and models; before publishing, the repository owner must choose a license for their own code and verify dependency licenses:
 
-- **Ultralytics YOLO** — лицензия **AGPL-3.0** (а также коммерческая лицензия Ultralytics). Использование и распространение кода в рамках AGPL-3.0 накладывает соответствующие обязательства.
-- **Веса `lindevs/yolov8-face`** (`yolov8m-face-lindevs.pt`, `yolov8s-face-lindevs.pt`) — в репозиторий не включены; условия использования весов смотрите в upstream-репозитории `lindevs/yolov8-face` и у первоисточника датасета/весов.
-- **RapidOCR и модели PP-OCRv5** (детектор и кириллическая модель признания) — проверьте лицензии RapidOCR и моделей PP-OCRv5 в upstream.
-- **ONNX Runtime**, **PyTorch**, **torchvision**, **OpenCV**, **NumPy**, **SciPy**, **Pillow**, **PyYAML**, **requests**, **tqdm** — у каждой зависимости своя лицензия.
-- **ffmpeg** (включая NVENC/QSV и libx264) — отдельный проект со своими лицензиями и патентными особенностями для кодеков; учитывайте это при распространении сборок.
+- **Ultralytics YOLO** — **AGPL-3.0** license (and a commercial Ultralytics license). Using and distributing the code under AGPL-3.0 carries corresponding obligations.
+- **`lindevs/yolov8-face` weights** (`yolov8m-face-lindevs.pt`, `yolov8s-face-lindevs.pt`) — not included in the repository; see the upstream `lindevs/yolov8-face` repository and the original dataset/weights source for weight usage terms.
+- **RapidOCR and PP-OCRv5 models** (detector and Cyrillic recognition model) — check the RapidOCR and PP-OCRv5 model licenses upstream.
+- **ONNX Runtime**, **PyTorch**, **torchvision**, **OpenCV**, **NumPy**, **SciPy**, **Pillow**, **PyYAML**, **requests**, **tqdm** — each dependency has its own license.
+- **ffmpeg** (including NVENC/QSV and libx264) — a separate project with its own licenses and codec patent considerations; keep this in mind when distributing builds.
 
-Лицензия самого проекта в этом репозитории не выбрана; автор должен сделать это осознанно после проверки перечисленных условий. Материалы README не являются юридической консультацией.
+No license for the project itself has been chosen in this repository; the author should do so deliberately after checking the conditions above. README material is not legal advice.
 
-## Структура проекта
+## Project structure
 
 ```
 video-obfuscator/
-├─ video_obfuscator/          # пакет
+├─ video_obfuscator/          # package
 │  ├─ __init__.py
-│  ├─ __main__.py             # запуск: python -m video_obfuscator
-│  ├─ cli.py                  # аргументы и подкоманды
+│  ├─ __main__.py             # entry point: python -m video_obfuscator
+│  ├─ cli.py                  # arguments and subcommands
 │  ├─ config.py               # defaults, config.yaml, config.local.yaml, env
-│  ├─ probe.py                # ffprobe, список видео
-│  ├─ media.py                # чтение кадров, ffmpeg-энкодеры, FrameWriter
-│  ├─ runtime.py              # настройка CUDA DLL для ONNX Runtime
-│  ├─ faces.py                # детектор лиц, треки, геометрия масок
-│  ├─ ocr.py                  # TextBox и OcrEngine (RapidOCR PP-OCRv5)
-│  ├─ code_guard.py           # эвристики распознавания кода
-│  ├─ textmask.py             # политика маскирования текста
-│  ├─ analyze.py              # анализ видео и запись плана
-│  ├─ render.py               # рендер плана, аудио-постпроверка
-│  ├─ audio.py                # loudnorm, аудио-фильтры, проверка громкости
-│  ├─ audit.py                # аудит готового файла
-│  ├─ review.py               # листы ревью «оригинал | маска»
-│  └─ mask_utils.py           # заливка прямоугольников и капсул
+│  ├─ probe.py                # ffprobe, video list
+│  ├─ media.py                # frame reading, ffmpeg encoders, FrameWriter
+│  ├─ runtime.py              # CUDA DLL setup for ONNX Runtime
+│  ├─ faces.py                # face detector, tracks, mask geometry
+│  ├─ ocr.py                  # TextBox and OcrEngine (RapidOCR PP-OCRv5)
+│  ├─ code_guard.py           # code recognition heuristics
+│  ├─ textmask.py             # text masking policy
+│  ├─ analyze.py              # video analysis and plan writing
+│  ├─ render.py               # plan rendering, audio post-check
+│  ├─ audio.py                # loudnorm, audio filters, loudness check
+│  ├─ audit.py                # finished-file audit
+│  ├─ review.py               # "original | mask" review sheets
+│  └─ mask_utils.py           # rectangle and capsule fills
 ├─ scripts/
-│  ├─ download_models.py      # загрузка весов лиц и прогрев RapidOCR
-│  └─ run_detached.py         # запуск долгой команды в фоне с логом и PID
+│  ├─ download_models.py      # face weight download and RapidOCR warm-up
+│  └─ run_detached.py         # run a long command in the background with log and PID
 ├─ tests/
 │  ├─ test_audio.py
 │  ├─ test_code_guard.py
@@ -476,11 +496,12 @@ video-obfuscator/
 │  ├─ test_faces_geometry.py
 │  └─ test_mask_utils.py
 ├─ docs/
-│  └─ encoder-benchmark.md     # сравнение NVENC / QSV / x264 на мелком коде
-├─ config.yaml                # отслеживаемые настройки по умолчанию
+│  └─ encoder-benchmark.md     # NVENC / QSV / x264 comparison on small code
+├─ config.yaml                # tracked default settings
 ├─ requirements.txt
 ├─ .gitignore
-└─ README.md
+├─ README.md
+└─ README.ru.md
 ```
 
-Каталоги и файлы, создаваемые во время работы и не попадающие в git: `.venv/`, `models/`, `input/`, `output/`, `work/` (`work/plans/`, `work/reviews/`, `work/audits/`, `work/inventory.json`, `work/batch_last.json`), `config.local.yaml`.
+Directories and files created at runtime and not tracked by git: `.venv/`, `models/`, `input/`, `output/`, `work/` (`work/plans/`, `work/reviews/`, `work/audits/`, `work/inventory.json`, `work/batch_last.json`), `config.local.yaml`.
