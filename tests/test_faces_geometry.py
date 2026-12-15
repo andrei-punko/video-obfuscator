@@ -211,6 +211,23 @@ def test_mask_smoothing_reduces_jitter_and_covers_raw_faces() -> None:
     assert smooth_jitter < 0.7 * raw_jitter
 
 
+def test_masks_with_styles_marks_static_portrait() -> None:
+    static_track = track(1, [
+        [0.0, 100.0, 100.0, 150.0, 150.0, 0.9],
+        [0.5, 100.0, 100.0, 150.0, 150.0, 0.9],
+        [1.0, 100.0, 100.0, 150.0, 150.0, 0.9],
+    ])
+    moving_track = track(2, [
+        [0.0, 400.0, 100.0, 450.0, 150.0, 0.9],
+        [0.5, 420.0, 100.0, 470.0, 150.0, 0.9],
+        [1.0, 440.0, 100.0, 490.0, 150.0, 0.9],
+    ])
+    geo = FaceGeometry([static_track, moving_track], make_cfg(), frame_height=1080)
+    styles = geo.masks_with_styles_at(0.0)
+    assert [style for _box, style in styles] == ["portrait", "face"]
+    assert [box for box, _style in styles] == geo.masks_at(0.0)
+
+
 def test_mask_smoothing_does_not_bridge_long_gap() -> None:
     tr = track(1, [
         [0.0, 100.0, 100.0, 200.0, 200.0, 0.9],

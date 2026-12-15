@@ -11,7 +11,7 @@ import numpy as np
 
 from .config import models_dir
 from .runtime import configure_runtime, cuda_available
-from .mask_utils import draw_rounded_mask
+from .mask_utils import draw_rounded_mask, pixelate_capsule
 
 
 def make_tiles(w: int, h: int, nx: int = 3, ny: int = 3, overlap: float = 0.06) -> list[tuple[int, int, int, int]]:
@@ -412,21 +412,26 @@ class FaceGeometry:
 
     def masks_at(self, t: float) -> list[tuple[float, float, float, float]]:
         """Expanded mask boxes at time t (seconds)."""
-        out: list[tuple[float, float, float, float]] = []
+        return [box for box, _style in self.masks_with_styles_at(t)]
+
+    def masks_with_styles_at(self, t: float) -> list[tuple[tuple[float, float, float, float], str]]:
+        """Mask boxes at time t with style: ``portrait`` (static avatar disc) or ``face``."""
+        out: list[tuple[tuple[float, float, float, float], str]] = []
         for tr in self.tracks:
             ts: list[float] = tr["ts"]
             ss: list[list[float]] = tr["samples"]
             if t < ts[0] - self.hold or t > ts[-1] + self.hold:
                 continue
+            style = "portrait" if tr["id"] in self.static_ids else "face"
             sm = tr.get("smooth")
             if sm is not None:
                 # Stabilised boxes already cover every raw face box in their
                 # time window; interpolate/hold them without the old gap-based
                 # size wobble.
                 if t <= ts[0]:
-                    out.append(sm[0])
+                    out.append((sm[0], style))
                 elif t >= ts[-1]:
-                    out.append(sm[-1])
+                    out.append((sm[-1], style))
                 else:
                     i = bisect.bisect_right(ts, t) - 1
                     i = max(0, min(i, len(ts) - 2))
@@ -434,12 +439,12 @@ class FaceGeometry:
                     gap = t1 - t0
                     if gap > self.max_gap:
                         if t - t0 <= self.hold:
-                            out.append(sm[i])
+                            out.append((sm[i], style))
                         elif t1 - t <= self.hold:
-                            out.append(sm[i + 1])
+                            out.append((sm[i + 1], style))
                         continue
                     a = (t - t0) / max(gap, 1e-9)
-                    out.append(tuple(sm[i][k] * (1.0 - a) + sm[i + 1][k] * a for k in range(4)))
+                    out.append((tuple(sm[i][k] * (1.0 - a) + sm[i + 1][k] * a for k in range(4)), style))
                 continue
             extra = 0.0
             if t <= ts[0]:
@@ -483,7 +488,8 @@ class FaceGeometry:
                     0.15 * self.frame_height,
                 )
                 eb = (cx - half, cy - half, cx + half, cy + half)
-            out.append(eb)
+                style = "portrait"
+            out.append((eb, style))
         return out
 
     def raw_boxes_at(self, t: float) -> list[tuple[float, float, float, float]]:
@@ -506,11 +512,20 @@ class FaceGeometry:
         return out
 
 
-def draw_face_masks(frame: np.ndarray, boxes: list[tuple[float, float, float, float]], cfg: dict[str, Any]) -> None:
+def draw_face_masks(
+    frame: np.ndarray,
+    masks: list[tuple[tuple[float, float, float, float], str]],
+    cfg: dict[str, Any],
+) -> None:
     f = cfg["faces"]
     rgb = tuple(f.get("fill_color_rgb", [43, 46, 54]))
-    for box in boxes:
-        draw_rounded_mask(frame, box, rgb=rgb, soft_px=1.5, capsule=True)
+    portrait_style = str(f.get("portrait_mask_style", "pixelate")).lower()
+    block_px = int(round(float(f.get("pixelate_block_px", 32)) * frame.shape[0] / 1080.0))
+    for box, style in masks:
+        if style == "portrait" and portrait_style == "pixelate":
+            pixelate_capsule(frame, box, block_px=block_px, soft_px=1.5)
+        else:
+            draw_rounded_mask(frame, box, rgb=rgb, soft_px=1.5, capsule=True)
 
 
 def make_face_detector(cfg: dict[str, Any]) -> FaceDetector:

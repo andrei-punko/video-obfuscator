@@ -221,11 +221,12 @@ def render_plan(
                 for idx in region_index.update(t_mask):
                     m = region_index.items[idx]
                     fill_rect(frame, tuple(m["box"]), rgb=tf)
-            # 2) faces, always opaque capsules
-            boxes = geo.masks_at(t_mask)
-            if boxes:
-                draw_face_masks(frame, boxes, pc)
-                n_face_masks += len(boxes)
+            # 2) faces: opaque capsules; static portraits are pixelated by default
+            masks = geo.masks_with_styles_at(t_mask)
+            if masks:
+                draw_face_masks(frame, masks, pc)
+                n_face_masks += len(masks)
+            boxes = [b for b, _ in masks]
             writer.write(frame)
             frame_count += 1
             now = time.time()

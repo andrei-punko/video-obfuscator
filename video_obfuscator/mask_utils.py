@@ -99,6 +99,46 @@ def draw_rounded_mask(
     frame[y0:y1, x0:x1] = np.clip(blended + 0.5, 0, 255).astype(np.uint8)
 
 
+def pixelate_capsule(
+    frame: np.ndarray,
+    box: tuple[float, float, float, float],
+    *,
+    block_px: int = 32,
+    soft_px: float = 1.5,
+) -> None:
+    """Replace the inside of a capsule with a coarse mosaic of the same region.
+
+    Blocks are aligned to a frame-wide grid so the mosaic does not shimmer when
+    the mask box moves by a pixel.  A square box (static portrait disc) turns
+    into a circular mosaic patch.
+    """
+    h, w = frame.shape[:2]
+    x0, y0, x1, y1 = _clip_box(box, w, h)
+    bw, bh = x1 - x0, y1 - y0
+    if bw <= 0 or bh <= 0:
+        return
+    block = max(6, int(block_px))
+    # Align the mosaic grid to the frame; include the whole blocks covering the mask.
+    gx0 = (x0 // block) * block
+    gy0 = (y0 // block) * block
+    gx1 = min(w, ((x1 + block - 1) // block) * block)
+    gy1 = min(h, ((y1 + block - 1) // block) * block)
+    patch = frame[gy0:gy1, gx0:gx1]
+    ph, pw = patch.shape[:2]
+    small = cv2.resize(
+        patch,
+        (max(1, int(round(pw / block))), max(1, int(round(ph / block)))),
+        interpolation=cv2.INTER_AREA,
+    )
+    mosaic = cv2.resize(small, (pw, ph), interpolation=cv2.INTER_NEAREST)
+    alpha = rounded_alpha_for_box(bw, bh, capsule=True, soft_px=soft_px)
+    orig = frame[y0:y1, x0:x1].astype(np.float32)
+    pix = mosaic[y0 - gy0:y1 - gy0, x0 - gx0:x1 - gx0].astype(np.float32)
+    a3 = alpha[..., None]
+    blended = orig * (1.0 - a3) + pix * a3
+    frame[y0:y1, x0:x1] = np.clip(blended + 0.5, 0, 255).astype(np.uint8)
+
+
 def draw_circle_mask(
     frame: np.ndarray,
     center: tuple[float, float],

@@ -37,6 +37,8 @@ DEFAULTS: dict[str, Any] = {
         "smooth_shrink_rate": 0.35,
         "min_box_px": 14,
         "fill_color_rgb": [43, 46, 54],
+        "portrait_mask_style": "pixelate",
+        "pixelate_block_px": 32,
     },
     "text": {
         "enabled": True,

@@ -49,8 +49,15 @@ faces:
   smooth_shrink_rate: 0.35
   # Reject tiny false positives (pixels, based on original face box).
   min_box_px: 14
-  # Colour of face capsules (and, unless overridden, text/region masks).
+  # Colour of solid face capsules and text/region masks.
   fill_color_rgb: [43, 46, 54]
+  # Static portraits/profile photos: pixelate the disc instead of filling it
+  # with a solid colour. Set to "solid" to get the old opaque disc back.
+  portrait_mask_style: pixelate
+  # Mosaic block size at 1080p (scaled proportionally for other heights).
+  # Large blocks are intentional: pixelation is weaker than a solid mask for
+  # repeated static portraits.
+  pixelate_block_px: 32
 
 text:
   enabled: true

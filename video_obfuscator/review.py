@@ -44,13 +44,13 @@ def apply_plan_to_frame(
                 n_text += 1
     n_faces = 0
     if draw_faces:
-        boxes = geo.masks_at(t)
-        if boxes:
-            draw_face_masks(out, boxes, pc)
+        masks = geo.masks_with_styles_at(t)
+        if masks:
+            draw_face_masks(out, masks, pc)
             if draw_boxes:
-                for (x0, y0, x1, y1) in boxes:
+                for (x0, y0, x1, y1), _style in masks:
                     cv2.rectangle(out, (int(x0), int(y0)), (int(x1), int(y1)), (0, 255, 0), 2)
-            n_faces = len(boxes)
+            n_faces = len(masks)
     return out, n_faces, n_text
 
 
