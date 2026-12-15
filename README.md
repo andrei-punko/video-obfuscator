@@ -26,12 +26,12 @@ A synthetic example (not a real interview frame): on the left is the original mo
 
 ## Requirements
 
-- Windows 10/11 x64. The commands below are for PowerShell.
+- Windows 10/11 x64 or Linux x64. Commands below are shown for PowerShell on Windows and bash on Linux.
 - **Python 3.12** (installed into the `.venv` virtual environment).
-- **ffmpeg and ffprobe in `PATH`** — a build with `libx264` and, for hardware encoding, NVENC and/or QSV.
+- **ffmpeg and ffprobe in `PATH`** — a build with `libx264` and, for hardware encoding, NVENC (NVIDIA) and/or QSV (Intel, mainly Windows).
 - **NVIDIA GPU and current NVIDIA driver** for PyTorch CUDA and ONNX Runtime GPU (tested on an RTX 3060 12 GB). As a rough reference, expect about 6 GB of VRAM, but that is not a measured benchmark and not a guarantee for every resolution or setting. Without NVIDIA the project can technically run on CPU (`--encoder x264`, OCR/detectors on CPU), but it will be very slow.
-- **Optional:** an Intel GPU with a driver supporting Quick Sync (Intel Arc A310 in our tests) for the `qsv` encoder. **An Intel GPU is not required:** the project does not depend on it; by default video is encoded via NVENC on NVIDIA, and everything works the same without Intel — only `--encoder qsv` (and parallel rendering on a second encoder) becomes unavailable.
-- **Optional:** Git, if the project is cloned or updated via git.
+- **Optional:** an Intel GPU with a driver supporting Quick Sync (Intel Arc A310 in our tests) for the `qsv` encoder. **An Intel GPU is not required:** the project does not depend on it; by default video is encoded via NVENC on NVIDIA, and everything works the same without Intel — only `--encoder qsv` (and parallel rendering on a second encoder; on Linux QSV depends on the ffmpeg build and driver) becomes unavailable. On Linux without NVIDIA use `--encoder x264`.
+- **Optional:** Git, if the project is cloned or updated via git. The test suite runs on Linux in CI, and the full pipeline supports both Windows and Linux.
 - Model weights are **not included in the repository** and are downloaded by `scripts/download_models.py`.
 - Tests use `pytest` (included in `requirements.txt`); tests do not require network, GPU, ffmpeg, or model files.
 
@@ -39,7 +39,7 @@ A synthetic example (not a real interview frame): on the left is the original mo
 
 ### 1. System components
 
-Open PowerShell and install Python 3.12 and ffmpeg (the Gyan.FFmpeg full build includes NVENC, QSV, and libx264):
+**Windows:** open PowerShell and install Python 3.12 and ffmpeg (the Gyan.FFmpeg full build includes NVENC, QSV, and libx264):
 
 ```powershell
 winget install -e --id Python.Python.3.12
@@ -48,7 +48,20 @@ winget install -e --id Gyan.FFmpeg
 winget install -e --id Git.Git
 ```
 
-After installation, **close and reopen the terminal** so `PATH` is refreshed, then verify:
+If `winget` is unavailable: download Python 3.12 from [python.org](https://www.python.org/downloads/windows/) and ffmpeg from [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) (full build) or [BtbN](https://github.com/BtbN/FFmpeg-Builds/releases), unpack it, for example, to `C:\ffmpeg`, and add `C:\ffmpeg\bin` to the `PATH` environment variable. After installation, **close and reopen the terminal** so `PATH` is refreshed.
+
+**Linux (Debian/Ubuntu example):**
+
+```bash
+sudo apt update
+sudo apt install -y python3.12 python3.12-venv ffmpeg
+# headless/server only (OpenCV runtime libraries):
+sudo apt install -y libgl1 libglib2.0-0
+```
+
+The ffmpeg package must provide `libx264`; for NVIDIA encoding it must also include `h264_nvenc`. On other distributions install the equivalent packages with your package manager.
+
+Verify the tools:
 
 ```powershell
 py -3.12 --version
@@ -56,18 +69,24 @@ ffmpeg -version
 ffmpeg -hide_banner -encoders | findstr /I "nvenc qsv libx264"
 ```
 
-The encoder list should include `h264_nvenc` (NVIDIA), `h264_qsv` (Intel), and `libx264`.
+```bash
+python3.12 --version
+ffmpeg -version
+ffmpeg -hide_banner -encoders | grep -E "nvenc|qsv|libx264"
+```
+
+The encoder list should include `h264_nvenc` (NVIDIA), `h264_qsv` (Intel, Windows builds), and `libx264`. On Linux without NVIDIA use `--encoder x264`.
 
 GPU drivers:
 
-- **NVIDIA:** current GeForce/Studio driver from the NVIDIA website or via Windows Update. Check the card and driver: `nvidia-smi`.
-- **Intel (QSV only, optional):** current Intel Arc Graphics driver. If you do not need QSV, installing it is optional.
-
-If `winget` is unavailable: download Python 3.12 from [python.org](https://www.python.org/downloads/windows/) and ffmpeg from [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) (full build) or [BtbN](https://github.com/BtbN/FFmpeg-Builds/releases), unpack it, for example, to `C:\ffmpeg`, and add `C:\ffmpeg\bin` to the `PATH` environment variable.
+- **NVIDIA:** current proprietary driver. Check the card and driver: `nvidia-smi`.
+- **Intel (QSV only, optional, mainly Windows):** current Intel Arc Graphics driver. If you do not need QSV, installing it is optional.
 
 ### 2. Python virtual environment
 
-From the project root:
+From the project root.
+
+**Windows:**
 
 ```powershell
 py -3.12 -m venv .venv
@@ -84,16 +103,32 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 or skip activation entirely and call `.venv\Scripts\python.exe` directly — all command examples in this README use that form.
 
+**Linux:**
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+```
+
+On Linux `.venv\Scripts\python.exe` in the examples below means `.venv/bin/python`, and `scripts/run_detached.py` works on POSIX as well (uses a new session).
+
 ### 3. Python dependencies
 
-First install the CUDA build of PyTorch (it is not on regular PyPI), then the remaining dependencies:
+**Windows (and Linux with NVIDIA GPU):** first install the CUDA build of PyTorch (it is not on regular PyPI), then the remaining dependencies:
 
 ```powershell
 pip install torch==2.14.1+cu130 torchvision==0.29.1+cu130 --index-url https://download.pytorch.org/whl/cu130
 pip install -r requirements.txt
 ```
 
-`requirements.txt` pins the same torch/torchvision versions, so the second command does not reinstall them; the other packages (`ultralytics`, `rapidocr`, `onnxruntime-gpu`, `opencv-python`, etc.) are installed into `.venv`.
+**Linux without NVIDIA:** plain PyTorch from PyPI is enough:
+
+```bash
+pip install -r requirements.txt
+```
+
+`requirements.txt` uses environment markers: on Windows it pins `torch==2.14.1+cu130`/`torchvision==0.29.1+cu130`, on Linux/macOS it pins the regular `2.14.1`/`0.29.1` wheels, so the second command does not reinstall the CUDA build installed in the first step. `onnxruntime-gpu` falls back to CPU if CUDA libraries are unavailable; for a CPU-only Linux machine you can replace it with `onnxruntime` (OCR will run slower).
 
 Verify that PyTorch sees the GPU:
 

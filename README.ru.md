@@ -26,12 +26,12 @@
 
 ## Требования
 
-- Windows 10/11 x64. Команды ниже — для PowerShell.
+- Windows 10/11 x64 или Linux x64. Команды ниже показаны для PowerShell в Windows и bash в Linux.
 - **Python 3.12** (ставится в виртуальное окружение `.venv`).
-- **ffmpeg и ffprobe в `PATH`** — сборка с `libx264`, а для аппаратного кодирования также с NVENC и/или QSV.
+- **ffmpeg и ffprobe в `PATH`** — сборка с `libx264`, а для аппаратного кодирования также с NVENC (NVIDIA) и/или QSV (Intel, в основном Windows).
 - **NVIDIA GPU и актуальный драйвер NVIDIA** для PyTorch CUDA и ONNX Runtime GPU (проверено на RTX 3060 12 ГБ). Ориентир по видеопамяти — около 6 ГБ VRAM, но это не измеренный бенчмарк и не гарантия для любых разрешений и настроек. Без NVIDIA проект технически запустится на CPU (`--encoder x264`, OCR/детекторы на CPU), но это будет очень медленно.
-- **Опционально:** Intel GPU с драйвером и поддержкой Quick Sync (в наших тестах — Intel Arc A310) для энкодера `qsv`. **Intel GPU не обязателен:** проект не завязан на него, по умолчанию видео кодируется через NVENC на NVIDIA; без Intel всё работает так же, просто недоступен вариант `--encoder qsv` (и параллельный рендер на втором энкодере).
-- **Опционально:** Git, если проект клонируется или обновляется через git.
+- **Опционально:** Intel GPU с драйвером и поддержкой Quick Sync (в наших тестах — Intel Arc A310) для энкодера `qsv`. **Intel GPU не обязателен:** проект не завязан на него, по умолчанию видео кодируется через NVENC на NVIDIA; без Intel всё работает так же, просто недоступен вариант `--encoder qsv` (и параллельный рендер на втором энкодере; в Linux QSV зависит от сборки ffmpeg и драйвера). В Linux без NVIDIA используйте `--encoder x264`.
+- **Опционально:** Git, если проект клонируется или обновляется через git. Тесты запускаются в CI на Linux, а полный пайплайн поддерживает Windows и Linux.
 - Веса моделей **не входят в репозиторий** и скачиваются скриптом `scripts/download_models.py`.
 - Для тестов используется `pytest` (входит в `requirements.txt`); тесты не требуют сети, GPU, ffmpeg и файлов моделей.
 
@@ -39,7 +39,7 @@
 
 ### 1. Системные компоненты
 
-Откройте PowerShell и установите Python 3.12 и ffmpeg (полная сборка Gyan.FFmpeg содержит NVENC, QSV и libx264):
+**Windows:** откройте PowerShell и установите Python 3.12 и ffmpeg (полная сборка Gyan.FFmpeg содержит NVENC, QSV и libx264):
 
 ```powershell
 winget install -e --id Python.Python.3.12
@@ -48,7 +48,20 @@ winget install -e --id Gyan.FFmpeg
 winget install -e --id Git.Git
 ```
 
-После установки **закройте и заново откройте терминал**, чтобы обновился `PATH`, и проверьте:
+Если `winget` недоступен: Python 3.12 скачайте с [python.org](https://www.python.org/downloads/windows/), ffmpeg — сборку с [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) (вариант full) или [BtbN](https://github.com/BtbN/FFmpeg-Builds/releases), распакуйте, например, в `C:\ffmpeg` и добавьте `C:\ffmpeg\bin` в переменную среды `PATH`. После установки **закройте и заново откройте терминал**, чтобы обновился `PATH`.
+
+**Linux (пример для Debian/Ubuntu):**
+
+```bash
+sudo apt update
+sudo apt install -y python3.12 python3.12-venv ffmpeg
+# только для сервера без GUI (библиотеки OpenCV):
+sudo apt install -y libgl1 libglib2.0-0
+```
+
+Пакет ffmpeg должен включать `libx264`; для кодирования через NVIDIA — также `h264_nvenc`. В других дистрибутивах установите аналогичные пакеты через их пакетный менеджер.
+
+Проверьте инструменты:
 
 ```powershell
 py -3.12 --version
@@ -56,18 +69,24 @@ ffmpeg -version
 ffmpeg -hide_banner -encoders | findstr /I "nvenc qsv libx264"
 ```
 
-В списке энкодеров должны быть `h264_nvenc` (NVIDIA), `h264_qsv` (Intel) и `libx264`.
+```bash
+python3.12 --version
+ffmpeg -version
+ffmpeg -hide_banner -encoders | grep -E "nvenc|qsv|libx264"
+```
+
+В списке энкодеров должны быть `h264_nvenc` (NVIDIA), `h264_qsv` (Intel, сборки для Windows) и `libx264`. В Linux без NVIDIA используйте `--encoder x264`.
 
 Драйверы GPU:
 
-- **NVIDIA:** актуальный драйвер GeForce/Studio с сайта NVIDIA или через Windows Update. Проверить карту и драйвер: `nvidia-smi`.
-- **Intel (только для QSV, опционально):** актуальный драйвер Intel Arc Graphics. Если QSV не нужен, устанавливать его не обязательно.
-
-Если `winget` недоступен: Python 3.12 скачайте с [python.org](https://www.python.org/downloads/windows/), ffmpeg — сборку с [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) (вариант full) или [BtbN](https://github.com/BtbN/FFmpeg-Builds/releases), распакуйте, например, в `C:\ffmpeg` и добавьте `C:\ffmpeg\bin` в переменную среды `PATH`.
+- **NVIDIA:** актуальный проприетарный драйвер. Проверить карту и драйвер: `nvidia-smi`.
+- **Intel (только для QSV, опционально, в основном Windows):** актуальный драйвер Intel Arc Graphics. Если QSV не нужен, устанавливать его не обязательно.
 
 ### 2. Виртуальное окружение Python
 
-Из корня проекта:
+Из корня проекта.
+
+**Windows:**
 
 ```powershell
 py -3.12 -m venv .venv
@@ -84,16 +103,32 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 либо вообще не активировать окружение, а вызывать `.venv\Scripts\python.exe` напрямую — все примеры команд в этом README так и сделаны.
 
+**Linux:**
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+```
+
+В Linux вместо `.venv\Scripts\python.exe` в примерах ниже используется `.venv/bin/python`; `scripts/run_detached.py` тоже работает в POSIX (запускает новую сессию).
+
 ### 3. Зависимости Python
 
-Сначала установите CUDA-сборку PyTorch (её нет на обычном PyPI), затем остальные зависимости:
+**Windows (и Linux с NVIDIA GPU):** сначала установите CUDA-сборку PyTorch (её нет на обычном PyPI), затем остальные зависимости:
 
 ```powershell
 pip install torch==2.14.1+cu130 torchvision==0.29.1+cu130 --index-url https://download.pytorch.org/whl/cu130
 pip install -r requirements.txt
 ```
 
-`requirements.txt` содержит те же версии torch/torchvision, поэтому второй командой они не переустанавливаются; остальные пакеты (`ultralytics`, `rapidocr`, `onnxruntime-gpu`, `opencv-python` и др.) ставятся в `.venv`.
+**Linux без NVIDIA:** достаточно обычного PyTorch с PyPI:
+
+```bash
+pip install -r requirements.txt
+```
+
+В `requirements.txt` используются маркеры окружения: в Windows закреплены `torch==2.14.1+cu130`/`torchvision==0.29.1+cu130`, в Linux/macOS — обычные колёса `2.14.1`/`0.29.1`, поэтому вторая команда не переустанавливает CUDA-сборку из первого шага. `onnxruntime-gpu` при недоступности CUDA-библиотек откатывается на CPU; для Linux-машины без GPU его можно заменить на `onnxruntime` (OCR будет медленнее).
 
 Проверьте, что PyTorch видит GPU:
 
