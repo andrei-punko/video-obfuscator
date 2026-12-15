@@ -519,10 +519,12 @@ def draw_face_masks(
 ) -> None:
     f = cfg["faces"]
     rgb = tuple(f.get("fill_color_rgb", [43, 46, 54]))
-    portrait_style = str(f.get("portrait_mask_style", "pixelate")).lower()
+    # mask_style applies to EVERY face (live capsules and static portraits).
+    # portrait_mask_style is accepted as a legacy alias for old plans.
+    mask_style = str(f.get("mask_style", f.get("portrait_mask_style", "pixelate"))).lower()
     block_px = int(round(float(f.get("pixelate_block_px", 32)) * frame.shape[0] / 1080.0))
-    for box, style in masks:
-        if style == "portrait" and portrait_style == "pixelate":
+    for box, _style in masks:
+        if mask_style == "pixelate":
             pixelate_capsule(frame, box, block_px=block_px, soft_px=1.5)
         else:
             draw_rounded_mask(frame, box, rgb=rgb, soft_px=1.5, capsule=True)
