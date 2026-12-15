@@ -17,6 +17,12 @@ A local video anonymizer for interview recordings. It covers faces with a coarse
 - **Encoding:** a single ffmpeg transcode pass: `nvenc` (NVIDIA), `qsv` (Intel Quick Sync), or `x264` (CPU).
 - **Audit:** a separate `audit` command (not run automatically by `render`/`run`/`batch`) independently scans the finished file for remaining faces and checks loudness; the report is saved in `work/audits/`. The final loudness check itself runs automatically inside `render`.
 
+## Example
+
+![Synthetic example: original interview frame and the obfuscated result](docs/example.png)
+
+A synthetic example (not a real interview frame): on the left is the original mock screen, on the right is the result after processing — faces are pixelated, the browser bar, participant labels, and chat text are masked, and the source code stays readable.
+
 ## Requirements
 
 - Windows 10/11 x64. The commands below are for PowerShell.
@@ -496,6 +502,7 @@ video-obfuscator/
 │  ├─ test_faces_geometry.py
 │  └─ test_mask_utils.py
 ├─ docs/
+│  ├─ example.png              # synthetic before/after example image
 │  └─ encoder-benchmark.md     # NVENC / QSV / x264 comparison on small code
 ├─ config.yaml                # tracked default settings
 ├─ requirements.txt
