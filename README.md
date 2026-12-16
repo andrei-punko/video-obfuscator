@@ -10,7 +10,7 @@ A local video anonymizer for interview recordings. It covers faces with a coarse
 
 ## What the project does
 
-- **Participant labels:** full-frame OCR plus zoomed face-crop OCR find captions, but only captions that look like a person's name or surname (including camera-off tiles) are masked. Initials-only labels (`И. П.`, `IP`) and UI captions stay visible. URL/domain text in the top browser strip (address bar) is also masked.
+- **Participant labels:** full-frame OCR plus zoomed face-crop OCR find captions; only captions that look like a person's name or surname (including camera-off tiles) are masked. Names already seen in earlier frames stay masked through short face-loss/occlusion gaps. Contacts (phone/e-mail) are masked anywhere, and URL/domain text in the top browser strip plus URL-derived identifiers (e.g. a room slug in the page header) are also masked. Initials-only labels (`И. П.`, `IP`) and UI captions stay visible.
 - **Faces:** **all** detected faces — both live webcam faces and static portraits/profile photos — are covered by default with a coarse **pixel mosaic** (`faces.mask_style: pixelate`) rather than a solid fill. Live faces use a capsule; static portraits use a disc covering the whole avatar; the mosaic is built from the underlying image and clipped to the mask shape. Faces are tracked and stabilised between samples, and each mask is expanded according to the `faces` settings.
 - **Other screen text untouched:** task statements, code, documents, and chats are not masked.
 - **Review and manual edits:** `preview` builds "original | mask" contact sheets, and `mask-region` / `allow-box` add or remove masks in the plan by hand.
@@ -157,7 +157,7 @@ What the model download script does:
 .venv\Scripts\python.exe -m video_obfuscator --help
 ```
 
-The tests should pass (71 tests), and `--help` should list the subcommands. Then continue to the Quick start section.
+The tests should pass (80 tests), and `--help` should list the subcommands. Then continue to the Quick start section.
 
 ## Quick start
 
@@ -362,7 +362,7 @@ All parameters live in `config.yaml`; local overrides go into `config.local.yaml
 | Parameter | Default | What it controls |
 |---|---|---|
 | `face_fps` | `3.0` | How many times per second the face detector runs; intermediate frames are reconstructed by interpolation/smoothing. |
-| `ocr_fps` | `1.0` | How many times per second OCR runs (name captions and top-strip URLs). |
+| `ocr_fps` | `1.0` | How many times per second full-frame OCR runs (names, contacts, top-strip URLs). |
 | `tiled_every` | `3` | Tiled face pass on every Nth face sample (3 = once per second at `face_fps: 3`). Frames coinciding with OCR always use tiling. |
 
 ### `faces` — face masks
@@ -388,14 +388,17 @@ All parameters live in `config.yaml`; local overrides go into `config.local.yaml
 
 | Parameter | Default | What it controls |
 |---|---|---|
-| `enabled` | `true` | Enables OCR and masking of name captions plus top-strip URL boxes (faces are masked regardless). |
+| `enabled` | `true` | Enables OCR and masking of name captions, contacts and URL boxes (faces are masked regardless). |
 | `min_conf` | `0.45` | Minimum OCR confidence for a caption box to be masked. |
 | `pad_frac` | `0.18` | Padding around a text box as a fraction of its height. |
 | `min_pad_px`, `max_pad_px` | `3`, `10` | Lower and upper bounds for the padding in pixels. |
 | `add_half_window` | `true` | Safety overlap windows: a mask from sample `t` is active on `[t − 1/ocr_fps, t + 1/ocr_fps]`; at any moment the union of neighbouring sample masks is active. |
 | `fill_color_rgb` | `[43, 46, 54]` | Colour of rectangular text masks and manual regions. |
 | `stopwords` | list of UI words | Captions matching these words (case-insensitive) are not treated as names (for example `Вы`, `Камера`, `Task`). |
-| `url_regex` | URL/domain regex | URL/domain-like text in the top 12% of the frame (browser address bar) is masked as `url`. |
+| `url_regex` | URL/domain regex | URL/domain-like text in the top 12% of the frame (browser address bar) is masked as `url`; letter+digit path identifiers (room slugs) are also masked anywhere they reappear. |
+| `phone_regex` | phone regex | Phone-like text with at least 10 digits and separators is masked as `contact` anywhere in the frame. |
+| `email_regex` | e-mail regex | E-mail addresses are masked as `contact` anywhere in the frame. |
+| `gap_bridge_sec` | `3.0` | Repeated name/URL/contact masks are extended across short gaps (e.g. while a dialog hides faces and OCR misses a sample). |
 
 ### `encoding` — video and audio
 
@@ -448,9 +451,9 @@ flowchart LR
 1. **Sampling.** Analysis reads the frame stream at `max(face_fps, ocr_fps)`: by default 3 fps for faces (`sampling.face_fps: 3.0`) and 1 fps for OCR (`sampling.ocr_fps: 1.0`).
 2. **Face detection.** Every face sample runs through the full-frame YOLOv8-face detector; every 3rd face sample (`sampling.tiled_every: 3`) is additionally processed in overlapping 3×3 tiles, and results are merged by NMS. Partial boxes cut by an inner tile border are discarded (the neighbouring overlapping tile sees them), and boxes of very different sizes are not merged — this prevents giant false masks when the layout changes. Frames coinciding with OCR samples always use the tiled pass.
 3. **Tracking, geometry, and stabilisation.** Detections are linked into tracks by greedy IoU; between adjacent samples the mask is interpolated if the gap is at most `faces.max_gap_sec` (1.5 s) and held for `faces.hold_sec` (0.8 s) before the first / after the last detection — this covers a face appearing right after a video-call layout change, before the next detection. The box is expanded by `faces.expand_*` and `faces.min_pad_px`. Live faces are stabilised (`faces.smooth_sec: 0.9`): the mask centre is averaged over a centred time window, and the size covers all expanded face boxes in that window; growth is instant, while shrinking is limited by `faces.smooth_shrink_rate` (0.35/s). This removes capsule "breathing" and jitter without exposing the face. A small static track (portrait or profile photo) gets a disc with a radius of at least 15% of the frame height. At render time **all** faces are covered with a pixel mosaic (`faces.mask_style: pixelate`, block `faces.pixelate_block_px`): live faces inside a capsule, static portraits inside a disc; the block grid is anchored to the frame, so the mosaic does not shimmer. `mask_style: solid` restores solid capsules/discs in `fill_color_rgb`. Identical text masks from neighbouring samples are merged into one interval and not redrawn repeatedly.
-4. **OCR.** When faces are present on an OCR frame, RapidOCR (PP-OCRv5, detector + Cyrillic recognition model) reads the frame and 2× zoomed regions around faces; full-frame boxes above the topmost face are dropped so page headers are not treated as captions. Without faces only the top 12% browser strip is OCR'd to mask an address-bar URL. Other text on the frame is not masked.
-5. **Name and URL filter.** `TextPolicy` masks only captions with confidence at least `text.min_conf` that look like a person's first name or surname (short, letter-only, capitalised, not in `text.stopwords`); initials-only labels and prose/task lines are skipped. It also masks `url_regex` matches in the top 12% strip as `url`. The box is expanded by `text.pad_frac`/`min_pad_px`/`max_pad_px`.
-6. **Safe text mask windows.** With `text.add_half_window: true`, a mask found at time `t` is active on `[t − 1/ocr_fps, t + 1/ocr_fps]`, so adjacent windows overlap and the union of neighbouring sample masks is used; the last window is extended to the end of the clip. This reduces the risk of text "flickering" between OCR samples.
+4. **OCR.** RapidOCR (PP-OCRv5, detector + Cyrillic recognition model) reads the full frame on every OCR sample; when faces are present, 2× zoomed regions around faces are also OCR'd. Full-frame caption boxes above the topmost face are dropped so page headers are not treated as captions. Other text on the frame is not masked.
+5. **Name, contact and URL filter.** `TextPolicy` masks signals with confidence at least `text.min_conf`: (a) name/surname captions (short, letter-only, capitalised, not in `text.stopwords`) — initials, prose/task lines and UI captions are skipped; (b) phone/e-mail matches (`phone_regex`/`email_regex`) anywhere as `contact`; (c) `url_regex` matches in the top 12% strip as `url`, plus URL-derived slug tokens (letter+digit path segments) wherever they reappear (e.g. page header); (d) names already remembered from earlier frames, including partial OCR fragments, even if no face is currently detected. Boxes are expanded by `text.pad_frac`/`min_pad_px`/`max_pad_px`.
+6. **Safe mask windows and gap bridging.** With `text.add_half_window: true`, a mask found at time `t` is active on `[t − 1/ocr_fps, t + 1/ocr_fps]`, so adjacent windows overlap and the union of neighbouring sample masks is used; the last window is extended to the end of the clip. Repeated name/URL/contact masks are additionally bridged across gaps up to `text.gap_bridge_sec` so a dialog or occlusion that hides faces for several seconds does not reopen a leak.
 7. **JSON plan.** The analysis result (`work/plans/*.json`) contains the source and clip parameters, face tracks, text masks with time intervals, regions, statistics, and the `faces`/`text` config. Rendering and previews read only the plan.
 8. **Single-pass render.** Source frames are piped into ffmpeg; text/region masks are filled with an opaque rectangle, and all faces (live — capsule, static portraits — disc) are covered with a coarse pixel mosaic; with `faces.mask_style: solid`, with a solid fill. H.264 encoding (`yuv420p`, `+faststart`, no metadata/chapters/subtitles) via `h264_nvenc` (preset `p6`, CQ 19, multipass `qres`), `h264_qsv` (preset `slow`, global_quality 17, look_ahead 1), or `libx264` (preset `medium`, CRF 17); `nvenc`/`qsv` respect the `encoding.video_bitrate_ceiling_mbps` ceiling (8 Mbit/s). According to the in-project benchmark ([docs/encoder-benchmark.md](docs/encoder-benchmark.md)), on small-code fragments NVENC remains the primary encoder (best PSNR/VMAF and OCR readability, 220–300 fps), while QSV with `gq17` and `look_ahead=1` is suitable for parallel rendering; `libx264` is the fallback. The frame count is capped at the clip duration (`round(duration × fps)`): ffmpeg sometimes returns 1–2 extra frames that would fall outside all mask intervals, meaning the last frame would pass without anonymisation. The temporary `<output>.part` file replaces the final file only after the encoder closes successfully.
 9. **Audit.** Run as a separate `audit` command after `render`/`run`/`batch` (it is not called automatically by those commands). `audit` independently runs the tiled face detector over the finished file at `--fps` frequency and `--conf` threshold, and measures the loudness of the final track. The report is saved in `work/audits/<stem>.json`; the command exits with code 1 if faces are found or the check fails. The loudness check right after audio assembly is still performed automatically inside `render`: if it is out of tolerance, the audio is rebuilt and a report is written to `work/audits/`.
@@ -482,10 +485,10 @@ All these values are set in `config.yaml` → `encoding.audio_normalization` (se
 ## Limitations and honest warnings
 
 - **Speech is not anonymised.** Names, voices, and any spoken information in the video remain as they are. In `yt` mode, audio changes only in loudness/encoding.
-- **Other screen text is intentionally left alone.** Task statements, code, documents, chats, and any text other than participant name captions and top-strip address-bar URLs are not masked. If they contain personal data, mask a fragment manually with `mask-region` or edit/remove that part in the source.
+- **Other screen text is intentionally left alone.** Task statements, code, documents, chat messages, and any text other than participant name captions, phone/e-mail contacts, top-strip URLs and URL-derived identifiers are not masked. If they contain personal data, mask a fragment manually with `mask-region` or edit/remove that part in the source.
 - **Background, clothing, hands, and surroundings remain visible.** Faces and text/manual regions are masked, not the person or the background.
 - **Pixelation is weaker than a solid mask.** By default all faces are covered with a coarse mosaic; for a repeatedly shown static portrait this is less reliable than a solid disc. If maximum confidence is needed, set `faces.mask_style: solid` (or increase `pixelate_block_px`).
-- **Not all participant names are caught.** Frames without any detected face only scan the top browser strip for URLs, so an all-camera-off call is not masked for names automatically; OCR may miss small, blurry, low-contrast, or unusual names; captions above the topmost face (outside face-probe regions) and initials-only labels stay visible by design. Icons, photos without a detected face, graphics, and other non-text carriers of personal data are not covered. Review is required.
+- **Not all participant names are caught.** New names are accepted only while faces are detected (or after they were seen on an earlier face frame), so a call where all cameras are off from the very start is not masked for names automatically; OCR may miss small, blurry, low-contrast, or unusual names; captions above the topmost face (outside face-probe regions) and initials-only labels stay visible by design. Icons, photos without a detected face, graphics, and other non-text carriers of personal data are not covered. Review is required.
 - **The face detector can make mistakes.** Extreme angles, heavy occlusion, partially hidden, or very small faces may be missed. The automated `audit` uses the same class of detector and is not proof that no faces remain; auditing and spot-checking manually are mandatory.
 - **A human must review the result before publishing.** Neither the program nor the audit provides a legal guarantee of anonymity or complete data concealment.
 

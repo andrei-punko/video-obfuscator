@@ -61,11 +61,13 @@ faces:
   pixelate_block_px: 32
 
 text:
-  # OCR runs on the frame and around detected faces, but only captions that
-  # look like a first name / surname below a face are masked (this includes
-  # camera-off tiles), plus URL/domain text in the top browser strip.
-  # Everything else on screen (task statements, code, documents, chats) is
-  # left alone.  Initials ("И. П.", "IP") stay visible.
+  # OCR runs on the full frame and around detected faces.  Masked are:
+  # name/surname captions (including camera-off tiles and names remembered
+  # while faces are temporarily hidden), contact details (phone/e-mail)
+  # anywhere, and URL/domain text plus URL-derived identifiers in the top
+  # browser strip/header.  Everything else on screen (task statements, code,
+  # documents, chat messages) is left alone.  Initials ("И. П.", "IP") stay
+  # visible.
   enabled: true
   min_conf: 0.45
   # Padding around OCR boxes, as fraction of box height and at least min_pad_px.
@@ -116,6 +118,21 @@ text:
     - интервью
     - вопрос
     - ответы
+    - профиль
+    - аудио
+    - видео
+    - поддержка
+    - комната
+    - комнате
+    - персональные
+    - звонок
+    - отображение
+    - вид
+    - сообщение
+    - сообщения
+    - навигация
+    - наушники
+    - громкость
     - you
     - camera
     - microphone
@@ -148,8 +165,25 @@ text:
     - description
     - meeting
     - everyone
+    - audio
+    - profile
+    - support
+    - room
+    - personal
+    - display
+    - view
+    - message
+    - messages
+    - phone
+    - call
   # URL/domain-like strings in the top browser strip are masked as address bar.
   url_regex: '(?:https?://|www\.|[\w.-]+\.(?:ru|com|org|net|io|team|dev|me|by|kz|ua|su|info|app|ai|co)(?:/|\b)|[\w.-]+\.[A-Za-z]{2,}/)\S*'
+  # Phone/e-mail text is masked anywhere in the frame as a contact.
+  phone_regex: '(?<!\w)(?:\+?\d[\d\s().-]{7,}\d)(?!\w)'
+  email_regex: '\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b'
+  # Repeated masks (names/URLs/contacts) are extended across missing samples
+  # up to this many seconds (e.g. when a dialog briefly hides faces).
+  gap_bridge_sec: 3.0
 
 encoding:
   # nvenc (RTX 3060) or qsv (Intel Arc A310) or x264 (CPU fallback)

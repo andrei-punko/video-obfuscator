@@ -1,8 +1,11 @@
 """Participant-label masking policy.
 
-OCR reads the frame and zoomed face regions, but only captions that look
-like a person's first name or surname are masked.  All other screen text
-(task statements, code, documents, chat messages) is left untouched.
+OCR reads the frame and zoomed face regions.  Name captions that look like a
+person's first name or surname are masked (including captions remembered from
+earlier frames), contact details (phones/e-mail) are masked anywhere, and
+URL/domain text plus URL-derived identifiers are masked in the top browser
+strip/header.  All other screen text (task statements, code, documents, chat
+messages) is left untouched.
 
 Initials-only labels ("И. П.", "IP") are intentionally left visible.
 """
@@ -21,18 +24,25 @@ DEFAULT_STOPWORDS = [
     "вкл", "выкл", "задача", "условие", "пример", "решение", "ответ",
     "вход", "выход", "примечание", "описание", "настройки", "свернуть",
     "развернуть", "закрыть", "поиск", "интервью", "вопрос", "ответы",
+    "профиль", "аудио", "видео", "поддержка", "комната", "комнате",
+    "персональные", "звонок", "отображение", "вид", "сообщение",
+    "сообщения", "навигация", "микрофон", "наушники", "громкость",
     # English UI / grammar words and common non-name captions
     "you", "camera", "microphone", "mic", "speaking", "screen", "chat",
     "participants", "participant", "leave", "reactions", "record",
     "mute", "unmute", "video", "search", "settings", "more", "stop",
     "start", "share", "task", "problem", "example", "solution", "answer",
     "input", "output", "note", "description", "meeting", "everyone",
+    "audio", "profile", "support", "room", "personal", "display", "view",
+    "message", "messages", "phone", "call",
 ]
 
 _LETTERS = r"A-Za-zА-Яа-яЁё"
 _TOKEN_RE = re.compile(rf"^[{_LETTERS}]+(?:[-'’][{_LETTERS}]+)*$")
-_VOWELS = set("aeiouyAEIOUYаеёиоуыэюяАЕЁИОУЫЭЮЯ")
 _TRAILING_PAREN_RE = re.compile(r"\s*\([^)]{1,24}\)\s*$")
+_PHONE_RE_DEFAULT = r"(?<!\w)(?:\+?\d[\d\s().-]{7,}\d)(?!\w)"
+_EMAIL_RE_DEFAULT = r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b"
+_URL_RE_DEFAULT = r"(?:https?://|www\.|[\w.-]+\.(?:ru|com|org|net|io|team|dev|me|by|kz|ua|su|info|app|ai|co)(?:/|\b)|[\w.-]+\.[A-Za-z]{2,}/)\S*"
 
 
 def _strip_edges(tok: str) -> str:
@@ -53,6 +63,12 @@ def _is_initial_token(tok: str) -> bool:
         if not (core.lower() in {"ян", "лев", "лея", "ия", "лия"}):
             return True
     return False
+
+
+def _norm_text(text: str) -> str:
+    s = (text or "").strip().lower()
+    s = re.sub(r"[\s\u00a0]+", " ", s)
+    return s.strip(" \t.,:;!?…•·|")
 
 
 def looks_like_person_name(text: str, stopwords: set[str] | None = None) -> bool:
@@ -124,7 +140,7 @@ class TextMaskCandidate:
 
 
 class TextPolicy:
-    """Selects name-bearing participant captions from face-probe OCR boxes."""
+    """Selects name captions, contacts and URL/address-bar masks."""
 
     def __init__(self, cfg: dict) -> None:
         t = cfg.get("text", {})
@@ -136,13 +152,9 @@ class TextPolicy:
         self.stopwords = {str(w).strip().lower() for w in raw_stop if str(w).strip()} if raw_stop else {
             w.lower() for w in DEFAULT_STOPWORDS
         }
-        self.url_re = re.compile(
-            t.get(
-                "url_regex",
-                r"(?:https?://|www\.|[\w.-]+\.(?:ru|com|org|net|io|team|dev|me|by|kz|ua|su|info|app|ai|co)(?:/|\b)|[\w.-]+\.[A-Za-z]{2,}/)\S*",
-            ),
-            re.I,
-        )
+        self.url_re = re.compile(t.get("url_regex", _URL_RE_DEFAULT), re.I)
+        self.phone_re = re.compile(t.get("phone_regex", _PHONE_RE_DEFAULT))
+        self.email_re = re.compile(t.get("email_regex", _EMAIL_RE_DEFAULT), re.I)
 
     def is_name_label(self, text: str) -> bool:
         return looks_like_person_name(text, self.stopwords)
@@ -150,15 +162,19 @@ class TextPolicy:
     def is_url(self, text: str) -> bool:
         return bool(self.url_re.search(text or ""))
 
-    def url_candidates(self, boxes: list[TextBox], width: int, height: int) -> list[TextMaskCandidate]:
-        out: list[TextMaskCandidate] = []
-        for b in boxes:
-            if b.score < self.min_conf:
-                continue
-            if b.w < 2 or b.h < 6 or not self.is_url(b.text):
-                continue
-            out.append(TextMaskCandidate(self.pad_box(b, width, height), b.text, b.score, "url"))
-        return out
+    def is_contact(self, text: str) -> bool:
+        raw = text or ""
+        if self.email_re.search(raw):
+            return True
+        for m in self.phone_re.finditer(raw):
+            s = m.group(0)
+            digits = sum(ch.isdigit() for ch in s)
+            if digits >= 10 and any(ch in s for ch in "+()- "):
+                return True
+        return False
+
+    def _valid_box(self, b: TextBox) -> bool:
+        return b.score >= self.min_conf and b.w >= 2 and b.h >= 6
 
     def pad_box(self, b: TextBox, w: int, h: int) -> tuple[float, float, float, float]:
         pad = max(self.min_pad_px, min(self.max_pad_px, int(round(b.h * self.pad_frac))))
@@ -173,11 +189,144 @@ class TextPolicy:
     def candidates(self, boxes: list[TextBox], width: int, height: int) -> list[TextMaskCandidate]:
         out: list[TextMaskCandidate] = []
         for b in boxes:
-            if b.score < self.min_conf:
-                continue
-            if b.w < 2 or b.h < 6:
+            if not self._valid_box(b):
                 continue
             if not self.is_name_label(b.text):
                 continue
             out.append(TextMaskCandidate(self.pad_box(b, width, height), b.text, b.score, "name"))
         return out
+
+    def url_candidates(self, boxes: list[TextBox], width: int, height: int) -> list[TextMaskCandidate]:
+        out: list[TextMaskCandidate] = []
+        for b in boxes:
+            if not self._valid_box(b):
+                continue
+            if not self.is_url(b.text):
+                continue
+            out.append(TextMaskCandidate(self.pad_box(b, width, height), b.text, b.score, "url"))
+        return out
+
+    def contact_candidates(self, boxes: list[TextBox], width: int, height: int) -> list[TextMaskCandidate]:
+        out: list[TextMaskCandidate] = []
+        for b in boxes:
+            if not self._valid_box(b):
+                continue
+            if not self.is_contact(b.text):
+                continue
+            out.append(TextMaskCandidate(self.pad_box(b, width, height), b.text, b.score, "contact"))
+        return out
+
+    def extract_url_tokens(self, boxes: list[TextBox]) -> set[str]:
+        """Significant URL path identifiers (e.g. room slug ``nzakhvatova-111``)."""
+        tokens: set[str] = set()
+        for b in boxes:
+            for match in self.url_re.finditer(b.text or ""):
+                raw = match.group(0)
+                for seg in re.split(r"[/?#&=:]+", raw):
+                    seg = seg.strip(".,;:!?()[]{}<>\"'«»„“”")
+                    if len(seg) < 4:
+                        continue
+                    if not re.search(r"[A-Za-z]", seg):
+                        continue
+                    if not re.search(r"\d", seg):
+                        continue
+                    tokens.add(seg)
+        return tokens
+
+    def token_candidates(
+        self, boxes: list[TextBox], width: int, height: int, tokens: set[str]
+    ) -> list[TextMaskCandidate]:
+        if not tokens:
+            return []
+        lowered = [tok.lower() for tok in tokens]
+        out: list[TextMaskCandidate] = []
+        for b in boxes:
+            if not self._valid_box(b):
+                continue
+            low = (b.text or "").lower()
+            if any(tok in low for tok in lowered):
+                out.append(TextMaskCandidate(self.pad_box(b, width, height), b.text, b.score, "url"))
+        return out
+
+    def _name_shape_ok(self, text: str) -> bool:
+        raw = (text or "").strip()
+        if not raw or len(raw) > 60:
+            return False
+        if any(ch.isdigit() for ch in raw):
+            return False
+        if any(ch in raw for ch in ",;:!?()[]{}<>/\\|@#_=+*&^%$~\"«»„“”…"):
+            return False
+        return 1 <= len(raw.split()) <= 5
+
+    def matches_known_name(self, text: str, known_names: set[str]) -> bool:
+        if not known_names or not self._name_shape_ok(text):
+            return False
+        norm = _norm_text(text)
+        if norm in known_names:
+            return True
+        tokens = {_strip_edges(t).lower() for t in norm.split() if len(_strip_edges(t)) >= 3}
+        if not tokens:
+            return False
+        for known in known_names:
+            ktoks = {_strip_edges(t).lower() for t in known.split() if len(_strip_edges(t)) >= 3}
+            if not ktoks:
+                continue
+            need = 1 if len(ktoks) == 1 else 2
+            if len(tokens & ktoks) >= need:
+                return True
+        return False
+
+    def known_name_candidates(
+        self, boxes: list[TextBox], width: int, height: int, known_names: set[str]
+    ) -> list[TextMaskCandidate]:
+        if not known_names:
+            return []
+        out: list[TextMaskCandidate] = []
+        for b in boxes:
+            if not self._valid_box(b):
+                continue
+            if self.is_contact(b.text) or self.is_url(b.text):
+                continue
+            if self.matches_known_name(b.text, known_names):
+                out.append(TextMaskCandidate(self.pad_box(b, width, height), b.text, b.score, "name"))
+        return out
+
+
+def bridge_mask_intervals(masks: list[dict], max_gap: float) -> list[dict]:
+    """Extend repeated masks across short gaps when OCR misses a few samples."""
+    if max_gap <= 0 or not masks:
+        return masks
+    groups: dict[tuple, list[dict]] = {}
+    for m in masks:
+        box = m.get("box") or [0, 0, 0, 0]
+        cx = (float(box[0]) + float(box[2])) * 0.5
+        cy = (float(box[1]) + float(box[3])) * 0.5
+        key = (
+            str(m.get("reason", "")),
+            _norm_text(str(m.get("text", ""))),
+            round(cx / 8.0),
+            round(cy / 8.0),
+        )
+        groups.setdefault(key, []).append(m)
+    out: list[dict] = []
+    for items in groups.values():
+        items_sorted = sorted(items, key=lambda x: (float(x.get("start", 0.0)), float(x.get("end", 0.0))))
+        cur = dict(items_sorted[0])
+        cur_box = [float(v) for v in cur.get("box", [0, 0, 0, 0])]
+        for nxt in items_sorted[1:]:
+            nxt_start = float(nxt.get("start", 0.0))
+            if nxt_start - float(cur.get("end", 0.0)) <= max_gap:
+                cur["end"] = max(float(cur.get("end", 0.0)), float(nxt.get("end", 0.0)))
+                nb = [float(v) for v in nxt.get("box", [0, 0, 0, 0])]
+                cur_box = [
+                    min(cur_box[0], nb[0]), min(cur_box[1], nb[1]),
+                    max(cur_box[2], nb[2]), max(cur_box[3], nb[3]),
+                ]
+                cur["box"] = cur_box
+            else:
+                out.append(cur)
+                cur = dict(nxt)
+                cur_box = [float(v) for v in cur.get("box", [0, 0, 0, 0])]
+        out.append(cur)
+    out.sort(key=lambda x: (float(x.get("start", 0.0)), float(x.get("end", 0.0))))
+    return out

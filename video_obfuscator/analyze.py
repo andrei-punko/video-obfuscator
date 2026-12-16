@@ -13,7 +13,7 @@ from .faces import FaceGeometry, build_tracks, make_face_detector
 from .media import iter_frames
 from .ocr import OcrEngine, TextBox
 from .probe import VideoInfo, probe_video
-from .textmask import TextPolicy
+from .textmask import TextPolicy, bridge_mask_intervals
 
 PLAN_VERSION = 1
 
@@ -78,6 +78,18 @@ def _caption_probe_boxes(
                 b.x1 / scale + rx0, b.y1 / scale + ry0,
                 b.text, b.score,
             ))
+    return out
+
+
+def _dedupe_candidates(cands: list[Any]) -> list[Any]:
+    seen: set[tuple[int, int, int, int]] = set()
+    out: list[Any] = []
+    for c in cands:
+        key = tuple(int(round(float(v))) for v in c.box)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(c)
     return out
 
 
@@ -149,6 +161,8 @@ def analyze_video(
     face_samples: list[tuple[float, list[tuple[float, float, float, float, float]]]] = []
     text_masks: list[dict[str, Any]] = []
     region_masks: list[dict[str, Any]] = []
+    known_names: set[str] = set()
+    url_tokens: set[str] = set()
     n_frames = 0
     n_face_dets = 0
     batch: list[tuple[float, Any, bool]] = []
@@ -203,26 +217,32 @@ def analyze_video(
                 flush_faces()
 
         if is_ocr_frame and ocr_engine is not None:
-            cands: list[Any] = []
+            raw_boxes = ocr_engine.read(frame)
             top_limit = 0.12 * h
+            cands: list[Any] = []
+            cands.extend(policy.url_candidates([b for b in raw_boxes if b.cy < top_limit], w, h))
+            url_tokens |= policy.extract_url_tokens(raw_boxes)
+            cands.extend(policy.token_candidates(raw_boxes, w, h, url_tokens))
+            cands.extend(policy.contact_candidates(raw_boxes, w, h))
             if ocr_faces:
                 # Full-frame OCR finds captions on camera-off tiles; zoomed
-                # probes around faces catch small labels at tile edges.  Only
-                # boxes that look like personal names survive the policy
-                # filter, and a full-frame caption must sit below some face so
-                # page headers above the participant grid are not masked.
-                raw_boxes = ocr_engine.read(frame)
-                cands.extend(policy.url_candidates([b for b in raw_boxes if b.cy < top_limit], w, h))
+                # probes around faces catch small labels at tile edges.  A
+                # full-frame caption must sit below some face so page headers
+                # above the participant grid are not treated as captions.
                 face_centres_y = [(fy0 + fy1) * 0.5 for (_fx0, fy0, _fx1, fy1, _s) in ocr_faces]
                 boxes = [b for b in raw_boxes if any(b.cy > fcy for fcy in face_centres_y)]
                 probe_boxes = _caption_probe_boxes(ocr_engine, frame, ocr_faces)
                 all_boxes = _dedupe_boxes(boxes + probe_boxes) if probe_boxes else boxes
-                cands.extend(policy.candidates(all_boxes, w, h))
-            else:
-                # No faces: only scan the top browser strip for a visible URL.
-                top_h = max(24, int(round(top_limit)))
-                strip_boxes = ocr_engine.read(frame[:top_h])
-                cands.extend(policy.url_candidates(strip_boxes, w, h))
+                name_cands = policy.candidates(all_boxes, w, h)
+                cands.extend(name_cands)
+                for c in name_cands:
+                    known_names.add(" ".join((c.text or "").split()).lower())
+            # Names seen on earlier frames stay masked if faces briefly vanish
+            # (e.g. a dialog covers the participant tiles and OCR still reads
+            # the captions at the edges).
+            if known_names:
+                cands.extend(policy.known_name_candidates(raw_boxes, w, h, known_names))
+            cands = _dedupe_candidates(cands)
             if cfg["text"].get("add_half_window", True):
                 ws = max(0.0, t - half_window)
                 we = min(clip_duration, t + half_window)
@@ -259,6 +279,10 @@ def analyze_video(
         for r in region_masks:
             if abs(r.get("sample_t", -2.0) - last_rt) < 1e-6:
                 r["end"] = clip_duration
+
+    # Bridge short gaps when OCR misses a repeated label (dialog opened,
+    # face occluded, a single low-confidence sample, etc.).
+    text_masks = bridge_mask_intervals(text_masks, float(cfg["text"].get("gap_bridge_sec", 3.0)))
 
     # Clip text masks to [0, clip_duration].
     clipped: list[dict[str, Any]] = []
