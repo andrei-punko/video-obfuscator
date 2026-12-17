@@ -331,7 +331,7 @@ python -c "import torch; print(torch.__version__, torch.cuda.is_available(), tor
 
 Тесты используют только синтетические данные и установленные зависимости проекта: не обращаются к сети, GPU, ffmpeg и файлам моделей, не читают `config.local.yaml`.
 
-Те же тесты автоматически запускаются в GitHub Actions на каждый push в `main` и каждый pull request (`.github/workflows/ci.yml`, `ubuntu-latest`, Python 3.12). В CI ставятся только лёгкие зависимости для тестов (`numpy`, `opencv-python-headless`, `pyyaml`, `pytest`) — torch, RapidOCR, ONNX Runtime и ffmpeg для тестов не нужны.
+Те же тесты автоматически запускаются в GitHub Actions на каждый push в `master` и каждый pull request (`.github/workflows/ci.yml`, `ubuntu-latest`, Python 3.12). В CI ставятся только лёгкие зависимости для тестов (`numpy`, `opencv-python-headless`, `pyyaml`, `pytest`) — torch, RapidOCR, ONNX Runtime и ffmpeg для тестов не нужны.
 
 ## Параметры конфигурации
 

@@ -331,7 +331,7 @@ The automated `audit` and the manual human review are separate checks done at di
 
 Tests use only synthetic data and the project's installed dependencies: they do not access the network, GPU, ffmpeg, or model files, and do not read `config.local.yaml`.
 
-The same test suite runs automatically in GitHub Actions on every push to `main` and every pull request (`.github/workflows/ci.yml`, `ubuntu-latest`, Python 3.12). CI installs only the lightweight test dependencies (`numpy`, `opencv-python-headless`, `pyyaml`, `pytest`) — torch, RapidOCR, ONNX Runtime, and ffmpeg are not needed for the tests.
+The same test suite runs automatically in GitHub Actions on every push to `master` and every pull request (`.github/workflows/ci.yml`, `ubuntu-latest`, Python 3.12). CI installs only the lightweight test dependencies (`numpy`, `opencv-python-headless`, `pyyaml`, `pytest`) — torch, RapidOCR, ONNX Runtime, and ffmpeg are not needed for the tests.
 
 ## Configuration parameters
 
