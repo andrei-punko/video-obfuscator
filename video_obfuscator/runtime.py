@@ -68,6 +68,11 @@ def configure_runtime() -> None:
     try:
         import onnxruntime as ort  # noqa: F401
 
+        # On Windows ORT writes ANSI-coloured warnings as UTF-16LE, which makes
+        # redirected logs look like binary files. Keep only errors from ORT.
+        if hasattr(ort, "set_default_logger_severity"):
+            ort.set_default_logger_severity(3)
+
         if hasattr(ort, "preload_dlls"):
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
